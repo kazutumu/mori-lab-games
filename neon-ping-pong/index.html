@@ -1,0 +1,2217 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NEON PING-PONG CHAMPIONS 3D — ネオン卓球チャンピオンズ</title>
+  <link rel="stylesheet" href="./interface.css" />
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #060812;
+      font-family: 'Hiragino Maru Gothic ProN', 'Yu Gothic', system-ui, sans-serif;
+      color: #f8fafc;
+    }
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 1;
+      touch-action: none;
+    }
+    #canvas-container canvas { display: block; width: 100%; height: 100%; }
+    #game-hud > div:first-child { flex-wrap: wrap; }
+    #p1-char-list, #cpu-char-list { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    .char-card { min-width: 0; }
+    :focus-visible { outline: 2px solid #7dd3fc; outline-offset: 3px; }
+    .glass-panel {
+      background: rgba(10, 14, 28, 0.80);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+    }
+    .glass-btn {
+      background: rgba(30, 41, 59, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      transition: all 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+      cursor: pointer;
+    }
+    .glass-btn:hover {
+      background: rgba(51, 65, 85, 0.9);
+      border-color: rgba(56, 189, 248, 0.6);
+    }
+    .glass-btn:active {
+      transform: scale(0.96);
+    }
+    .glass-btn.active {
+      background: linear-gradient(135deg, rgba(14, 165, 233, 0.88), rgba(168, 85, 247, 0.88));
+      border-color: #7dd3fc;
+      color: #ffffff;
+      box-shadow: 0 0 18px rgba(56, 189, 248, 0.45);
+    }
+    .char-card {
+      background: rgba(15, 23, 42, 0.78);
+      border: 1.5px solid rgba(255, 255, 255, 0.12);
+      transition: all 0.18s ease;
+      cursor: pointer;
+    }
+    .char-card.selected-player {
+      border-color: #38bdf8;
+      background: linear-gradient(145deg, rgba(14, 165, 233, 0.3), rgba(15, 23, 42, 0.92));
+      box-shadow: 0 0 18px rgba(56, 189, 248, 0.4);
+    }
+    .char-card.selected-cpu {
+      border-color: #f43f5e;
+      background: linear-gradient(145deg, rgba(244, 63, 94, 0.3), rgba(15, 23, 42, 0.92));
+      box-shadow: 0 0 18px rgba(244, 63, 94, 0.4);
+    }
+    @keyframes cutinSlide {
+      0% { transform: translateX(-110%) skewX(-12deg); opacity: 0; }
+      15% { transform: translateX(0%) skewX(-12deg); opacity: 1; }
+      82% { transform: translateX(3%) skewX(-12deg); opacity: 1; }
+      100% { transform: translateX(115%) skewX(-12deg); opacity: 0; }
+    }
+    .animate-cutin {
+      animation: cutinSlide 1.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    @keyframes popFade {
+      0% { transform: translate(-50%, 10px) scale(0.7); opacity: 0; }
+      20% { transform: translate(-50%, -8px) scale(1.08); opacity: 1; }
+      80% { transform: translate(-50%, -18px) scale(1.0); opacity: 1; }
+      100% { transform: translate(-50%, -32px) scale(0.95); opacity: 0; }
+    }
+    .animate-pop {
+      animation: popFade 1.05s ease-out forwards;
+    }
+    @keyframes overdrivePulse {
+      0%, 100% { box-shadow: 0 0 12px rgba(250, 204, 21, 0.6), inset 0 0 8px rgba(255, 255, 255, 0.4); }
+      50% { box-shadow: 0 0 28px rgba(244, 63, 94, 0.95), inset 0 0 14px rgba(255, 255, 255, 0.8); }
+    }
+    .overdrive-ready {
+      animation: overdrivePulse 0.9s infinite;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 3Dキャンバス -->
+  <div id="canvas-container"></div>
+
+  <!-- ゲーム中 HUD -->
+  <div id="game-hud" class="fixed inset-0 z-20 pointer-events-none hidden flex flex-col justify-between p-2.5 sm:p-4">
+    <!-- 上部スコアボード＆コントロール -->
+    <div class="flex items-start justify-between gap-2">
+      <div class="glass-panel rounded-2xl px-3 py-2 sm:px-4 sm:py-2.5 flex items-center gap-3 sm:gap-5 pointer-events-auto">
+        <!-- プレイヤー側 -->
+        <div class="flex items-center gap-2">
+          <div id="hud-p1-avatar" class="w-9 h-9 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center text-xl sm:text-2xl bg-sky-500/20 border border-sky-400/50">🧪</div>
+          <div>
+            <div class="flex items-center gap-1.5">
+              <span id="hud-p1-name" class="text-xs sm:text-sm font-black text-sky-300">ミナ</span>
+              <span id="hud-p1-serve" class="w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_8px_#fbbf24]" title="サーブ権"></span>
+            </div>
+            <div id="hud-p1-score" class="text-xl sm:text-3xl font-black font-mono leading-none text-white">0</div>
+          </div>
+        </div>
+
+        <!-- 中央ラリー＆スピン表示 -->
+        <div class="flex flex-col items-center px-2 border-x border-white/10">
+          <span id="hud-mode-label" class="text-[9px] sm:text-[10px] font-bold tracking-wider text-slate-400">11PT MATCH</span>
+          <div class="text-xs sm:text-sm font-black text-amber-300 font-mono">RALLY <span id="hud-rally">0</span></div>
+          <div id="hud-spin-badge" class="text-[9px] font-bold px-1.5 py-0.2 rounded bg-white/10 text-slate-300 mt-0.5">NORMAL</div>
+        </div>
+
+        <!-- CPU側 -->
+        <div class="flex items-center gap-2">
+          <div class="text-right">
+            <div class="flex items-center justify-end gap-1.5">
+              <span id="hud-cpu-serve" class="w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_8px_#fbbf24] hidden" title="サーブ権"></span>
+              <span id="hud-cpu-name" class="text-xs sm:text-sm font-black text-rose-300">カイ</span>
+            </div>
+            <div id="hud-cpu-score" class="text-xl sm:text-3xl font-black font-mono leading-none text-white">0</div>
+          </div>
+          <div id="hud-cpu-avatar" class="w-9 h-9 sm:w-11 sm:h-11 rounded-xl flex items-center justify-center text-xl sm:text-2xl bg-rose-500/20 border border-rose-400/50">⚡</div>
+        </div>
+      </div>
+
+      <!-- 右上：ステージ切替・BGM・メニューボタン -->
+      <div class="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
+        <button id="btn-hud-stage" type="button" class="glass-panel glass-btn rounded-xl px-2.5 py-2 text-xs font-bold flex items-center gap-1" title="ステージ即時切替">
+          <span>🌐</span>
+          <span id="hud-stage-name" class="hidden sm:inline">サイバー</span>
+        </button>
+        <button id="btn-hud-sound" type="button" class="glass-panel glass-btn rounded-xl p-2 text-sm" title="BGM・効果音 ON/OFF">
+          <span id="hud-sound-icon">🔊</span>
+        </button>
+        <button id="btn-hud-menu" type="button" class="glass-panel glass-btn rounded-xl px-2.5 py-2 text-xs font-bold text-slate-200">
+          メニュー
+        </button>
+      </div>
+    </div>
+
+    <!-- 中央：サーブ案内 / ポイント通知 / 必殺カットイン -->
+    <div class="relative flex-1 flex items-center justify-center">
+      <!-- サーブ待機ガイド＆ボタン -->
+      <div id="serve-prompt" class="glass-panel rounded-2xl px-5 py-3 text-center transition-opacity duration-200 pointer-events-auto">
+        <button id="btn-serve-action" type="button" class="px-5 py-2 mb-1.5 rounded-xl font-black text-sm sm:text-base text-white bg-gradient-to-r from-sky-500 to-indigo-500 shadow-[0_0_16px_rgba(56,189,248,0.6)] active:scale-95">
+          🏓 サーブを打つ (画面タップでもOK)
+        </button>
+        <div class="text-[11px] text-slate-300">指でドラッグしてラケット移動（上スワイプでドライブ / 横スワイプでカーブ）</div>
+      </div>
+
+      <!-- ポイント・スピン通知ポップアップ -->
+      <div id="center-callout" class="absolute top-1/3 left-1/2 -translate-x-1/2 pointer-events-none"></div>
+
+      <!-- 必殺ショット カットインバナー -->
+      <div id="cutin-banner" class="hidden fixed inset-x-0 top-1/3 z-30 pointer-events-none flex justify-center">
+        <div id="cutin-inner" class="px-8 py-3 sm:px-14 sm:py-4 bg-gradient-to-r from-sky-600/95 via-fuchsia-600/95 to-amber-500/95 border-y-2 border-white shadow-[0_0_40px_rgba(236,72,153,0.85)] flex items-center gap-4">
+          <span id="cutin-icon" class="text-3xl sm:text-5xl">⚡</span>
+          <div>
+            <div id="cutin-char" class="text-xs sm:text-sm font-black tracking-widest text-amber-200 uppercase">MINA OVERDRIVE</div>
+            <div id="cutin-move" class="text-xl sm:text-3xl font-black italic tracking-wider text-white drop-shadow">プリズム・ドライブ！！</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 下部：オーバードライブ（必殺技）ゲージ＆トリガーボタン -->
+    <div class="flex items-end justify-between gap-3">
+      <div class="hidden sm:block glass-panel rounded-xl px-3 py-1.5 text-[11px] text-slate-300">
+        💡 上へ擦ると<span class="text-rose-400 font-bold">ドライブ</span> / 横へ擦ると<span class="text-purple-400 font-bold">カーブ</span> / 満タン時強振りで<span class="text-amber-300 font-bold">必殺技</span>
+      </div>
+
+      <div class="ml-auto flex items-center gap-2.5 pointer-events-auto">
+        <div class="glass-panel rounded-2xl p-2 flex items-center gap-2.5">
+          <div class="w-28 sm:w-40">
+            <div class="flex justify-between text-[10px] font-black mb-1">
+              <span class="text-amber-300">OVERDRIVE</span>
+              <span id="od-percent" class="font-mono text-white">0%</span>
+            </div>
+            <div class="w-full h-2.5 bg-slate-900 rounded-full overflow-hidden border border-white/10">
+              <div id="od-bar" class="h-full w-0 bg-gradient-to-r from-sky-400 via-fuchsia-500 to-amber-400 transition-all duration-150"></div>
+            </div>
+          </div>
+          <button id="btn-overdrive" type="button" disabled class="rounded-xl px-3.5 py-2 text-xs sm:text-sm font-black bg-slate-800 text-slate-500 border border-white/10 transition-all">
+            ⚡ 必殺ショット
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- タイトル＆キャラクター・ステージ選択オーバーレイ -->
+  <div id="menu-overlay" class="fixed inset-0 z-40 flex items-center justify-center p-2.5 sm:p-5 bg-slate-950/60 backdrop-blur-sm overflow-y-auto">
+    <div class="glass-panel rounded-3xl w-full max-w-4xl p-4 sm:p-6 my-auto border border-sky-400/25">
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-4 border-b border-white/10">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="text-2xl sm:text-3xl">🏓</span>
+            <h1 class="text-xl sm:text-3xl font-black tracking-tight bg-gradient-to-r from-sky-300 via-fuchsia-300 to-amber-300 bg-clip-text text-transparent">
+              NEON PING-PONG CHAMPIONS 3D
+            </h1>
+          </div>
+          <p class="text-xs text-slate-300 mt-0.5">個性派5キャラ × 3つのネオンステージ × 放物線スピン＆必殺スマッシュ卓球！</p>
+        </div>
+        <div class="flex gap-2">
+        <a href="../" class="glass-btn rounded-xl px-3 py-2 text-xs font-bold">← ゲーム集</a>
+        <button id="btn-menu-sound" type="button" class="glass-btn rounded-xl px-3 py-2 text-xs font-bold flex items-center gap-1.5">
+          <span id="menu-sound-icon">🔊</span>
+          <span id="menu-sound-label">サウンド ON</span>
+        </button>
+        </div>
+      </div>
+
+      <!-- キャラクター選択セクション -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-black text-sky-300 tracking-wider">👤 プレイヤー選択（あなたのラケット＆必殺技）</span>
+            <span id="p1-selected-badge" class="text-[11px] font-bold text-sky-200 bg-sky-500/20 px-2 py-0.5 rounded-full">ミナ</span>
+          </div>
+          <div id="p1-char-list" class="grid grid-cols-5 gap-1.5"></div>
+          <div id="p1-char-detail" class="mt-2 bg-slate-900/75 rounded-xl p-2.5 border border-sky-500/20 text-xs"></div>
+        </div>
+
+        <div>
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-black text-rose-300 tracking-wider">🤖 対戦相手（3Dコートの向こうに登場！）</span>
+            <span id="cpu-selected-badge" class="text-[11px] font-bold text-rose-200 bg-rose-500/20 px-2 py-0.5 rounded-full">カイ</span>
+          </div>
+          <div id="cpu-char-list" class="grid grid-cols-5 gap-1.5"></div>
+          <div id="cpu-char-detail" class="mt-2 bg-slate-900/75 rounded-xl p-2.5 border border-rose-500/20 text-xs"></div>
+        </div>
+      </div>
+
+      <!-- ステージ・モード・難易度設定 -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-5">
+        <div class="bg-slate-900/60 rounded-2xl p-3 border border-white/10">
+          <div class="text-[11px] font-bold text-slate-300 mb-2">🏟️ ネオンステージ</div>
+          <div class="grid grid-cols-3 gap-1.5">
+            <button type="button" data-stage="cyber" class="stage-select-btn glass-btn active rounded-xl py-2 px-1.5 text-[11px] font-bold text-center">💠 サイバー</button>
+            <button type="button" data-stage="space" class="stage-select-btn glass-btn rounded-xl py-2 px-1.5 text-[11px] font-bold text-center">🪐 宇宙軌道</button>
+            <button type="button" data-stage="onsen" class="stage-select-btn glass-btn rounded-xl py-2 px-1.5 text-[11px] font-bold text-center">♨️ ネオン温泉</button>
+          </div>
+        </div>
+
+        <div class="bg-slate-900/60 rounded-2xl p-3 border border-white/10">
+          <div class="text-[11px] font-bold text-slate-300 mb-2">🏆 ゲームモード</div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button type="button" data-mode="match" class="mode-select-btn glass-btn active rounded-xl py-2 px-2 text-[11px] font-bold text-center">11点マッチ</button>
+            <button type="button" data-mode="endless" class="mode-select-btn glass-btn rounded-xl py-2 px-2 text-[11px] font-bold text-center">無限ラリー練習</button>
+          </div>
+        </div>
+
+        <div class="bg-slate-900/60 rounded-2xl p-3 border border-white/10">
+          <div class="text-[11px] font-bold text-slate-300 mb-2">🔥 CPUレベル</div>
+          <div class="grid grid-cols-3 gap-1.5">
+            <button type="button" data-diff="easy" class="diff-select-btn glass-btn rounded-xl py-2 text-[11px] font-bold">やさしい</button>
+            <button type="button" data-diff="normal" class="diff-select-btn glass-btn active rounded-xl py-2 text-[11px] font-bold">ふつう</button>
+            <button type="button" data-diff="master" class="diff-select-btn glass-btn rounded-xl py-2 text-[11px] font-bold text-amber-300">超人</button>
+          </div>
+        </div>
+      </div>
+
+      <button id="btn-start-match" type="button" class="w-full py-3.5 sm:py-4 rounded-2xl font-black text-base sm:text-lg tracking-wider text-white bg-gradient-to-r from-sky-500 via-fuchsia-500 to-amber-500 hover:brightness-110 active:scale-[0.99] transition-all shadow-[0_0_28px_rgba(168,85,247,0.55)]">
+        🏓 試合スタート！ (PLAY MATCH)
+      </button>
+    </div>
+  </div>
+
+  <!-- 試合結果モーダル -->
+  <div id="result-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-md">
+    <div class="glass-panel rounded-3xl max-w-md w-full p-6 text-center border border-amber-400/40">
+      <div id="result-emoji" class="text-5xl mb-2">🏆</div>
+      <h2 id="result-title" class="text-2xl sm:text-3xl font-black text-amber-300 mb-1">VICTORY!!</h2>
+      <p id="result-subtitle" class="text-xs sm:text-sm text-slate-300 mb-4">白熱のネオン卓球バトルを制した！</p>
+
+      <div class="bg-slate-900/80 rounded-2xl p-4 mb-5 border border-white/10 flex justify-around items-center">
+        <div>
+          <div class="text-[11px] text-sky-300 font-bold" id="res-p1-name">ミナ</div>
+          <div class="text-3xl font-black font-mono text-white" id="res-p1-score">11</div>
+        </div>
+        <div class="text-slate-500 font-black">VS</div>
+        <div>
+          <div class="text-[11px] text-rose-300 font-bold" id="res-cpu-name">カイ</div>
+          <div class="text-3xl font-black font-mono text-white" id="res-cpu-score">7</div>
+        </div>
+      </div>
+
+      <div class="text-xs text-amber-200/90 mb-5 font-bold" id="res-stats">最大連続ラリー: 18回</div>
+
+      <div class="grid grid-cols-2 gap-2.5">
+        <button id="btn-rematch" type="button" class="py-3 rounded-xl font-black text-sm text-white bg-gradient-to-r from-sky-500 to-fuchsia-500 hover:brightness-110">
+          🔄 もう一戦！
+        </button>
+        <button id="btn-back-to-menu" type="button" class="glass-btn py-3 rounded-xl font-bold text-sm text-slate-200">
+          キャラ・設定変更
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <p id="startup-error" hidden role="alert" class="fixed z-50 top-3 left-3 right-3 glass-panel rounded-xl p-3 text-sm">3D画面を開始できませんでした。WebGL 2が使えるブラウザーで再読み込みしてください。</p>
+  <script>
+    window.addEventListener('error', event => {
+      if (event.target.id === 'game-script' || (event.message && !document.getElementById('p1-char-list').hasChildNodes())) {
+        document.getElementById('startup-error').hidden = false;
+        document.getElementById('btn-start-match').disabled = true;
+      }
+    }, true);
+  </script>
+  <script type="module" id="game-script">
+    import * as THREE from '../machu-picchu/vendor/three.module.min.js';
+
+    /**
+     * NEON PING-PONG CHAMPIONS 3D
+     * 重力とスピンを考慮した放物線弾道の卓球ゲーム
+     */
+
+    // ==========================================
+    // 1. 5人の個性派キャラクター定義
+    // ==========================================
+    const CHARACTERS = [
+      {
+        id: 'mina',
+        name: 'ミナ',
+        enName: 'MINA',
+        role: 'ラボの保護担当',
+        emoji: '🧪',
+        primaryColor: 0x38bdf8,
+        secondaryColor: 0xf8fafc,
+        accentColor: 0x22d3ee,
+        hairColor: '#e2e8f0',
+        eyeColor: '#0284c7',
+        skinColor: '#ffe4d6',
+        stats: { speed: 4, spin: 5, power: 3 },
+        specialName: 'プリズム・ドライブ！！',
+        specialType: 'prism_drive',
+        desc: '銀髪ボブと光る耳デバイスが特徴。強烈な前進回転でバウンド後に鋭く伸びるドライブが得意！'
+      },
+      {
+        id: 'poro',
+        name: 'ポロ',
+        enName: 'PORO',
+        role: '球体サポートロボ',
+        emoji: '🤖',
+        primaryColor: 0x60a5fa,
+        secondaryColor: 0xffffff,
+        accentColor: 0x818cf8,
+        hairColor: '#ffffff',
+        eyeColor: '#38bdf8',
+        skinColor: '#f1f5f9',
+        stats: { speed: 5, spin: 5, power: 2 },
+        specialName: 'グラビティ・カーブ！！',
+        specialType: 'gravity_curve',
+        desc: '浮遊する丸型サポートロボ。LEDデジタルアイで感情を表現し、空中で大きく曲がる魔球を放つ！'
+      },
+      {
+        id: 'kai',
+        name: 'カイ',
+        enName: 'KAI',
+        role: 'サイバーエース',
+        emoji: '⚡',
+        primaryColor: 0xf43f5e,
+        secondaryColor: 0x1e293b,
+        accentColor: 0xfb7185,
+        hairColor: '#1e293b',
+        eyeColor: '#f43f5e',
+        skinColor: '#fed7aa',
+        stats: { speed: 5, spin: 3, power: 5 },
+        specialName: 'ハイパー・レールガン！！',
+        specialType: 'railgun',
+        desc: 'ネオンバイザーを装着した前陣速攻エース。目にも留まらぬ超高速直線スマッシュで相手を圧倒！'
+      },
+      {
+        id: 'gensan',
+        name: 'ゲンさん',
+        enName: 'GEN-SAN',
+        role: '温泉卓球の仙人',
+        emoji: '♨️',
+        primaryColor: 0xf59e0b,
+        secondaryColor: 0x78350f,
+        accentColor: 0xfcd34d,
+        hairColor: '#f8fafc',
+        eyeColor: '#d97706',
+        skinColor: '#fdba74',
+        stats: { speed: 3, spin: 5, power: 4 },
+        specialName: '湯けむりナックル！！',
+        specialType: 'knuckle',
+        desc: 'ハチマキと白ヒゲがトレードマークの温泉卓球マスター。不規則に揺れて急減速する幻惑球を操る！'
+      },
+      {
+        id: 'luna',
+        name: 'ルナ',
+        enName: 'LUNA',
+        role: 'スターライトアイドル',
+        emoji: '🌟',
+        primaryColor: 0xe879f9,
+        secondaryColor: 0xfdf4ff,
+        accentColor: 0xfacc15,
+        hairColor: '#f472b6',
+        eyeColor: '#c026d3',
+        skinColor: '#ffe4e6',
+        stats: { speed: 4, spin: 4, power: 5 },
+        specialName: 'メテオ・スマッシュ！！',
+        specialType: 'meteor',
+        desc: '星型ヘアピンのツインテールが弾む銀河アイドル。ジャンプからの急降下パワースマッシュが武器！'
+      }
+    ];
+
+    // ==========================================
+    // 2. Web Audio API 卓球効果音＆BGMシンセエンジン（エラー保護付き）
+    // ==========================================
+    const AudioEngine = {
+      ctx: null,
+      enabled: true,
+      bgmTimer: null,
+      bgmStep: 0,
+      currentStage: 'cyber',
+
+      init() {
+        try {
+          if (!this.ctx) {
+            const AC = window.AudioContext || window.webkitAudioContext;
+            if (AC) this.ctx = new AC();
+          }
+          if (this.ctx && this.ctx.state === 'suspended') {
+            this.ctx.resume();
+          }
+        } catch (e) { /* ignore audio errors */ }
+      },
+
+      toggle() {
+        this.init();
+        this.enabled = !this.enabled;
+        const icon = this.enabled ? '🔊' : '🔇';
+        document.getElementById('hud-sound-icon').textContent = icon;
+        document.getElementById('menu-sound-icon').textContent = icon;
+        document.getElementById('menu-sound-label').textContent = this.enabled ? 'サウンド ON' : 'サウンド OFF';
+        if (this.enabled) {
+          this.startBGM(this.currentStage);
+          this.playPaddleHit(0.5, false);
+        } else {
+          this.stopBGM();
+        }
+      },
+
+      playTableBounce(speedRatio = 0.6) {
+        if (!this.enabled) return;
+        try {
+          this.init();
+          if (!this.ctx) return;
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(760 + speedRatio * 240, now);
+          osc.frequency.exponentialRampToValueAtTime(340, now + 0.055);
+          gain.gain.setValueAtTime(0.18 * Math.min(1, 0.4 + speedRatio), now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.07);
+        } catch (e) {}
+      },
+
+      playPaddleHit(power = 0.7, isSpecial = false) {
+        if (!this.enabled) return;
+        try {
+          this.init();
+          if (!this.ctx) return;
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = isSpecial ? 'sawtooth' : 'sine';
+          osc.frequency.setValueAtTime(isSpecial ? 520 : 380 + power * 180, now);
+          osc.frequency.exponentialRampToValueAtTime(isSpecial ? 110 : 160, now + (isSpecial ? 0.25 : 0.09));
+          gain.gain.setValueAtTime(isSpecial ? 0.28 : 0.22, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + (isSpecial ? 0.28 : 0.1));
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + (isSpecial ? 0.3 : 0.11));
+
+          if (isSpecial) {
+            [880, 1174.66, 1567.98].forEach((freq, i) => {
+              const sOsc = this.ctx.createOscillator();
+              const sGain = this.ctx.createGain();
+              sOsc.type = 'triangle';
+              sOsc.frequency.setValueAtTime(freq, now + i * 0.04);
+              sGain.gain.setValueAtTime(0.09, now + i * 0.04);
+              sGain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.04 + 0.35);
+              sOsc.connect(sGain);
+              sGain.connect(this.ctx.destination);
+              sOsc.start(now + i * 0.04);
+              sOsc.stop(now + i * 0.04 + 0.36);
+            });
+          }
+        } catch (e) {}
+      },
+
+      playPoint(isPlayerWin) {
+        if (!this.enabled) return;
+        try {
+          this.init();
+          if (!this.ctx) return;
+          const now = this.ctx.currentTime;
+          const notes = isPlayerWin ? [523.25, 659.25, 783.99, 1046.5] : [392.0, 349.23, 293.66];
+          notes.forEach((freq, i) => {
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(freq, now + i * 0.075);
+            gain.gain.setValueAtTime(0.11, now + i * 0.075);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.075 + 0.28);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now + i * 0.075);
+            osc.stop(now + i * 0.075 + 0.3);
+          });
+        } catch (e) {}
+      },
+
+      startBGM(stageKey) {
+        this.currentStage = stageKey;
+        this.stopBGM();
+        if (!this.enabled) return;
+
+        const patterns = {
+          cyber: [110, 110, 146.83, 130.81, 164.81, 146.83, 130.81, 98.0],
+          space: [130.81, 164.81, 196.0, 246.94, 196.0, 164.81, 146.83, 196.0],
+          onsen: [146.83, 164.81, 196.0, 220.0, 293.66, 220.0, 196.0, 164.81]
+        };
+        const seq = patterns[stageKey] || patterns.cyber;
+
+        this.bgmTimer = setInterval(() => {
+          if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
+          try {
+            const now = this.ctx.currentTime;
+            const freq = seq[this.bgmStep % seq.length];
+            this.bgmStep++;
+            const osc = this.ctx.createOscillator();
+            const gain = this.ctx.createGain();
+            osc.type = stageKey === 'onsen' ? 'triangle' : 'sine';
+            osc.frequency.setValueAtTime(freq, now);
+            gain.gain.setValueAtTime(0.03, now);
+            gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.22);
+            osc.connect(gain);
+            gain.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.23);
+          } catch (e) {}
+        }, 250);
+      },
+
+      stopBGM() {
+        if (this.bgmTimer) {
+          clearInterval(this.bgmTimer);
+          this.bgmTimer = null;
+        }
+      }
+    };
+
+    // ==========================================
+    // 3. Three.js シーン & 卓球台構築
+    // ==========================================
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x060914);
+    scene.fog = new THREE.FogExp2(0x060914, 0.028);
+
+    const camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.1, 120);
+    camera.position.set(0, 2.35, 3.35);
+    camera.lookAt(0, 0.72, -0.45);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.12;
+    container.appendChild(renderer.domElement);
+
+    // 卓球台定数
+    const TABLE = {
+      W: 1.525,      // 幅 (X: -0.7625 ~ +0.7625)
+      L: 2.74,       // 奥行き (Z: -1.37 ~ +1.37)
+      H: 0.76,       // 天板高さ (Y = 0.76)
+      NET_H: 0.1525  // ネット高さ (上端 Y = 0.9125)
+    };
+    const BALL_RADIUS = 0.026;
+
+    // ライティング
+    const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x1e1b4b, 0.85);
+    scene.add(hemiLight);
+
+    const mainLight = new THREE.DirectionalLight(0xffffff, 1.15);
+    mainLight.position.set(2.5, 5.5, 3.2);
+    mainLight.castShadow = true;
+    mainLight.shadow.mapSize.width = 1024;
+    mainLight.shadow.mapSize.height = 1024;
+    mainLight.shadow.camera.near = 0.5;
+    mainLight.shadow.camera.far = 16;
+    const sc = 3.2;
+    mainLight.shadow.camera.left = -sc;
+    mainLight.shadow.camera.right = sc;
+    mainLight.shadow.camera.top = sc;
+    mainLight.shadow.camera.bottom = -sc;
+    scene.add(mainLight);
+
+    const rimCyan = new THREE.PointLight(0x38bdf8, 1.3, 12);
+    rimCyan.position.set(-2.5, 2.2, -2.2);
+    scene.add(rimCyan);
+
+    const rimMagenta = new THREE.PointLight(0xf43f5e, 1.3, 12);
+    rimMagenta.position.set(2.5, 2.2, 2.2);
+    scene.add(rimMagenta);
+
+    // 卓球台グループ
+    const tableGroup = new THREE.Group();
+    scene.add(tableGroup);
+
+    function createTableTopTexture(stageKey) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 1024;
+      const ctx = canvas.getContext('2d');
+
+      if (stageKey === 'onsen') {
+        ctx.fillStyle = '#1f2922';
+        ctx.fillRect(0, 0, 512, 1024);
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.08)';
+        for (let x = 0; x < 512; x += 8) {
+          ctx.beginPath();
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x + Math.sin(x) * 4, 1024);
+          ctx.stroke();
+        }
+      } else if (stageKey === 'space') {
+        ctx.fillStyle = '#091326';
+        ctx.fillRect(0, 0, 512, 1024);
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
+        ctx.lineWidth = 2;
+        for (let y = 0; y < 1024; y += 64) {
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(512, y);
+          ctx.stroke();
+        }
+      } else {
+        ctx.fillStyle = '#0c152c';
+        ctx.fillRect(0, 0, 512, 1024);
+        ctx.strokeStyle = 'rgba(14, 165, 233, 0.12)';
+        ctx.lineWidth = 2;
+        for (let g = 0; g < 1024; g += 48) {
+          ctx.beginPath();
+          ctx.moveTo(0, g);
+          ctx.lineTo(512, g);
+          ctx.stroke();
+          if (g < 512) {
+            ctx.beginPath();
+            ctx.moveTo(g, 0);
+            ctx.lineTo(g, 1024);
+            ctx.stroke();
+          }
+        }
+      }
+
+      const lineCol = stageKey === 'onsen' ? '#fde047' : '#7dd3fc';
+      ctx.strokeStyle = lineCol;
+      ctx.shadowColor = lineCol;
+      ctx.shadowBlur = 14;
+      ctx.lineWidth = 10;
+      ctx.strokeRect(14, 14, 484, 996);
+
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(256, 14);
+      ctx.lineTo(256, 1010);
+      ctx.stroke();
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.anisotropy = 4;
+      return tex;
+    }
+
+    const tableTopMat = new THREE.MeshStandardMaterial({
+      map: createTableTopTexture('cyber'),
+      roughness: 0.25,
+      metalness: 0.15
+    });
+    const tableTopMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(TABLE.W, 0.05, TABLE.L),
+      tableTopMat
+    );
+    tableTopMesh.position.y = TABLE.H - 0.025;
+    tableTopMesh.receiveShadow = true;
+    tableGroup.add(tableTopMesh);
+
+    const edgeNeonMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    const edgeFrame = new THREE.Mesh(
+      new THREE.BoxGeometry(TABLE.W + 0.03, 0.022, TABLE.L + 0.03),
+      edgeNeonMat
+    );
+    edgeFrame.position.y = TABLE.H - 0.04;
+    tableGroup.add(edgeFrame);
+
+    const legMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.7, roughness: 0.3 });
+    [[-0.58, -1.05], [0.58, -1.05], [-0.58, 1.05], [0.58, 1.05]].forEach(([lx, lz]) => {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.07, TABLE.H - 0.05, 0.07), legMat);
+      leg.position.set(lx, (TABLE.H - 0.05) / 2, lz);
+      tableGroup.add(leg);
+    });
+
+    // ホログラムネット
+    const netCanvas = document.createElement('canvas');
+    netCanvas.width = 256;
+    netCanvas.height = 64;
+    const nCtx = netCanvas.getContext('2d');
+    nCtx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+    nCtx.fillRect(0, 0, 256, 64);
+    nCtx.strokeStyle = 'rgba(125, 211, 252, 0.65)';
+    nCtx.lineWidth = 2;
+    for (let x = 0; x < 256; x += 8) {
+      nCtx.beginPath(); nCtx.moveTo(x, 0); nCtx.lineTo(x, 64); nCtx.stroke();
+    }
+    for (let y = 0; y < 64; y += 8) {
+      nCtx.beginPath(); nCtx.moveTo(0, y); nCtx.lineTo(256, y); nCtx.stroke();
+    }
+    nCtx.fillStyle = '#ffffff';
+    nCtx.fillRect(0, 0, 256, 6);
+    const netTex = new THREE.CanvasTexture(netCanvas);
+
+    const netMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(TABLE.W + 0.14, TABLE.NET_H),
+      new THREE.MeshBasicMaterial({ map: netTex, transparent: true, side: THREE.DoubleSide })
+    );
+    netMesh.position.set(0, TABLE.H + TABLE.NET_H / 2, 0);
+    tableGroup.add(netMesh);
+
+    // ==========================================
+    // 4. 3つのネオンステージ背景構築（サイバー / 宇宙 / ネオン温泉）
+    // ==========================================
+    const stageGroups = {
+      cyber: new THREE.Group(),
+      space: new THREE.Group(),
+      onsen: new THREE.Group()
+    };
+    Object.values(stageGroups).forEach(g => scene.add(g));
+
+    // 4-1. サイバーアリーナステージ
+    (function buildCyberStage() {
+      const g = stageGroups.cyber;
+      const grid = new THREE.GridHelper(32, 32, 0x38bdf8, 0x1e1b4b);
+      g.add(grid);
+
+      const pillarMat = new THREE.MeshBasicMaterial({ color: 0x0ea5e9, transparent: true, opacity: 0.45 });
+      const pillarMat2 = new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.45 });
+      for (let i = -3; i <= 3; i += 2) {
+        const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 12, 8), i % 4 === 1 ? pillarMat : pillarMat2);
+        p1.position.set(-4.2, 5, i * 2.2);
+        const p2 = p1.clone();
+        p2.position.x = 4.2;
+        g.add(p1, p2);
+      }
+      // ネオン観客席リング
+      const halo = new THREE.Mesh(
+        new THREE.TorusGeometry(3.6, 0.04, 12, 64),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+      );
+      halo.position.set(0, 2.3, -5.8);
+      g.add(halo);
+
+      const standMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.7 });
+      [-3.6, 3.6].forEach(sx => {
+        const stand = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.4, 8), standMat);
+        stand.position.set(sx, 0.7, -1.5);
+        g.add(stand);
+      });
+    })();
+
+    // 4-2. 宇宙軌道ステージ
+    let earthMesh = null;
+    (function buildSpaceStage() {
+      const g = stageGroups.space;
+      g.visible = false;
+
+      const starsGeo = new THREE.BufferGeometry();
+      const sPos = new Float32Array(900 * 3);
+      for (let i = 0; i < 900; i++) {
+        sPos[i * 3] = (Math.random() - 0.5) * 60;
+        sPos[i * 3 + 1] = -5 + Math.random() * 35;
+        sPos[i * 3 + 2] = -4 - Math.random() * 45;
+      }
+      starsGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
+      const stars = new THREE.Points(starsGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.14 }));
+      g.add(stars);
+
+      const eCanvas = document.createElement('canvas');
+      eCanvas.width = 256; eCanvas.height = 128;
+      const eCtx = eCanvas.getContext('2d');
+      eCtx.fillStyle = '#0369a1';
+      eCtx.fillRect(0, 0, 256, 128);
+      eCtx.fillStyle = '#10b981';
+      for (let i = 0; i < 18; i++) {
+        eCtx.beginPath();
+        eCtx.arc(Math.random() * 256, Math.random() * 128, 10 + Math.random() * 18, 0, Math.PI * 2);
+        eCtx.fill();
+      }
+      eCtx.fillStyle = 'rgba(255,255,255,0.45)';
+      for (let i = 0; i < 24; i++) {
+        eCtx.fillRect(Math.random() * 256, Math.random() * 128, 35, 4);
+      }
+      earthMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(7.5, 32, 32),
+        new THREE.MeshStandardMaterial({ map: new THREE.CanvasTexture(eCanvas), roughness: 0.6 })
+      );
+      earthMesh.position.set(0, -8.2, -7.5);
+      g.add(earthMesh);
+
+      const deck = new THREE.GridHelper(16, 16, 0x38bdf8, 0x0284c7);
+      g.add(deck);
+    })();
+
+    // 4-3. ネオン温泉宴会場ステージ
+    const steamParticles = [];
+    (function buildOnsenStage() {
+      const g = stageGroups.onsen;
+      g.visible = false;
+
+      const tatami = new THREE.Mesh(
+        new THREE.PlaneGeometry(18, 18),
+        new THREE.MeshStandardMaterial({ color: 0x1a2e22, roughness: 0.85 })
+      );
+      tatami.rotation.x = -Math.PI / 2;
+      g.add(tatami);
+
+      const toriiMat = new THREE.MeshStandardMaterial({
+        color: 0xf43f5e,
+        emissive: 0xe11d48,
+        emissiveIntensity: 0.65
+      });
+      const pillarL = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 3.6, 16), toriiMat);
+      pillarL.position.set(-2.2, 1.8, -5.2);
+      const pillarR = pillarL.clone();
+      pillarR.position.x = 2.2;
+      const kasagi = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.22, 0.32), toriiMat);
+      kasagi.position.set(0, 3.55, -5.2);
+      const nuki = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.15, 0.2), toriiMat);
+      nuki.position.set(0, 2.95, -5.2);
+      g.add(pillarL, pillarR, kasagi, nuki);
+
+      const lanternMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+      [-3.2, -1.6, 1.6, 3.2].forEach(lx => {
+        const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 16), lanternMat);
+        lantern.scale.set(0.85, 1.25, 0.85);
+        lantern.position.set(lx, 3.1, -3.5);
+        g.add(lantern);
+      });
+
+      const steamGeo = new THREE.SphereGeometry(0.16, 8, 8);
+      const steamMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.18 });
+      for (let i = 0; i < 28; i++) {
+        const s = new THREE.Mesh(steamGeo, steamMat);
+        s.position.set((Math.random() - 0.5) * 9, Math.random() * 3.5, -2 - Math.random() * 4);
+        g.add(s);
+        steamParticles.push(s);
+      }
+    })();
+
+    let activeStage = 'cyber';
+    function setStage(stageKey) {
+      activeStage = stageKey;
+      Object.keys(stageGroups).forEach(k => {
+        stageGroups[k].visible = (k === stageKey);
+      });
+
+      const stageMeta = {
+        cyber: { bg: 0x060914, edge: 0x38bdf8, label: 'サイバー' },
+        space: { bg: 0x02040a, edge: 0x818cf8, label: '宇宙軌道' },
+        onsen: { bg: 0x160b14, edge: 0xfbbf24, label: 'ネオン温泉' }
+      }[stageKey];
+
+      scene.background.setHex(stageMeta.bg);
+      scene.fog.color.setHex(stageMeta.bg);
+      edgeNeonMat.color.setHex(stageMeta.edge);
+      tableTopMat.map.dispose();
+      tableTopMat.map = createTableTopTexture(stageKey);
+      tableTopMat.needsUpdate = true;
+      document.getElementById('hud-stage-name').textContent = stageMeta.label;
+
+      document.querySelectorAll('.stage-select-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.stage === stageKey);
+      });
+      AudioEngine.startBGM(stageKey);
+    }
+
+    // ==========================================
+    // 5. 3Dキャラクタービルダー（表情変化・衣装・ラケット付き）
+    // ==========================================
+    function createFaceTexture(charData, mood = 'normal') {
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 256;
+      const ctx = canvas.getContext('2d');
+
+      ctx.fillStyle = charData.skinColor;
+      ctx.fillRect(0, 0, 256, 256);
+
+      if (charData.id === 'poro') {
+        ctx.fillStyle = '#0f172a';
+        ctx.beginPath();
+        ctx.roundRect(38, 72, 180, 112, 42);
+        ctx.fill();
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 6;
+        ctx.stroke();
+
+        ctx.fillStyle = mood === 'happy' ? '#f472b6' : (mood === 'smash' ? '#fbbf24' : '#38bdf8');
+        ctx.shadowColor = ctx.fillStyle;
+        ctx.shadowBlur = 14;
+
+        if (mood === 'happy') {
+          ctx.font = 'bold 46px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('♥', 92, 142);
+          ctx.fillText('♥', 164, 142);
+        } else if (mood === 'surprised') {
+          ctx.font = 'bold 48px monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText('>', 92, 144);
+          ctx.fillText('<', 164, 144);
+        } else {
+          ctx.beginPath();
+          ctx.ellipse(92, 128, 16, mood === 'smash' ? 10 : 22, 0, 0, Math.PI * 2);
+          ctx.ellipse(164, 128, 16, mood === 'smash' ? 10 : 22, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        return new THREE.CanvasTexture(canvas);
+      }
+
+      // ほっぺチーク
+      ctx.fillStyle = 'rgba(244, 114, 182, 0.35)';
+      ctx.beginPath();
+      ctx.ellipse(82, 150, 14, 8, 0, 0, Math.PI * 2);
+      ctx.ellipse(174, 150, 14, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 眉毛
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      if (mood === 'smash') {
+        ctx.moveTo(78, 102); ctx.lineTo(108, 112);
+        ctx.moveTo(178, 102); ctx.lineTo(148, 112);
+      } else if (mood === 'surprised') {
+        ctx.moveTo(78, 102); ctx.lineTo(106, 96);
+        ctx.moveTo(178, 102); ctx.lineTo(150, 96);
+      } else {
+        ctx.moveTo(80, 104); ctx.lineTo(106, 101);
+        ctx.moveTo(176, 104); ctx.lineTo(150, 101);
+      }
+      ctx.stroke();
+
+      // 目
+      if (mood === 'happy') {
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.arc(94, 132, 14, Math.PI * 1.15, Math.PI * 1.85);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(162, 132, 14, Math.PI * 1.15, Math.PI * 1.85);
+        ctx.stroke();
+      } else if (mood === 'surprised') {
+        ctx.strokeStyle = '#1e293b';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(82, 120); ctx.lineTo(104, 130); ctx.lineTo(82, 140);
+        ctx.moveTo(174, 120); ctx.lineTo(152, 130); ctx.lineTo(174, 140);
+        ctx.stroke();
+      } else {
+        [94, 162].forEach(ex => {
+          ctx.fillStyle = '#0f172a';
+          ctx.beginPath();
+          ctx.ellipse(ex, 130, 12, 15, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = charData.eyeColor;
+          ctx.beginPath();
+          ctx.ellipse(ex, 132, 9, 11, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(ex - 4, 125, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+        });
+      }
+
+      // ゲンさんの白ヒゲ
+      if (charData.id === 'gensan') {
+        ctx.fillStyle = '#f8fafc';
+        ctx.beginPath();
+        ctx.moveTo(96, 162);
+        ctx.quadraticCurveTo(128, 152, 160, 162);
+        ctx.quadraticCurveTo(148, 212, 128, 218);
+        ctx.quadraticCurveTo(108, 212, 96, 162);
+        ctx.fill();
+      }
+
+      // 口
+      ctx.strokeStyle = '#be123c';
+      ctx.fillStyle = '#fb7185';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      if (mood === 'happy' || mood === 'smash') {
+        ctx.arc(128, 164, 12, 0.1 * Math.PI, 0.9 * Math.PI);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else if (mood === 'surprised') {
+        ctx.arc(128, 168, 8, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.arc(128, 162, 10, 0.15 * Math.PI, 0.85 * Math.PI);
+        ctx.stroke();
+      }
+
+      return new THREE.CanvasTexture(canvas);
+    }
+
+    function createNeonPaddleMesh(charData) {
+      const group = new THREE.Group();
+
+      const handle = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.016, 0.02, 0.11, 12),
+        new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 })
+      );
+      handle.position.y = -0.09;
+      group.add(handle);
+
+      const blade = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.088, 0.088, 0.012, 28),
+        new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.4 })
+      );
+      blade.rotation.x = Math.PI / 2;
+      blade.position.y = 0.02;
+      group.add(blade);
+
+      const rubberFront = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.084, 0.084, 0.015, 28),
+        new THREE.MeshStandardMaterial({
+          color: charData.primaryColor,
+          emissive: charData.primaryColor,
+          emissiveIntensity: 0.45,
+          roughness: 0.25
+        })
+      );
+      rubberFront.rotation.x = Math.PI / 2;
+      rubberFront.position.y = 0.02;
+      group.add(rubberFront);
+
+      const rim = new THREE.Mesh(
+        new THREE.TorusGeometry(0.089, 0.005, 8, 32),
+        new THREE.MeshBasicMaterial({ color: charData.accentColor })
+      );
+      rim.position.y = 0.02;
+      group.add(rim);
+
+      return group;
+    }
+
+    function build3DCharacter(charData) {
+      const root = new THREE.Group();
+
+      const faceTextures = {
+        normal: createFaceTexture(charData, 'normal'),
+        smash: createFaceTexture(charData, 'smash'),
+        happy: createFaceTexture(charData, 'happy'),
+        surprised: createFaceTexture(charData, 'surprised')
+      };
+
+      const bodyGroup = new THREE.Group();
+      root.add(bodyGroup);
+
+      if (charData.id === 'poro') {
+        const orb = new THREE.Mesh(
+          new THREE.SphereGeometry(0.24, 28, 24),
+          new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.2, metalness: 0.1 })
+        );
+        orb.position.y = 0.96;
+        orb.castShadow = true;
+        bodyGroup.add(orb);
+
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(0.25, 0.015, 10, 32),
+          new THREE.MeshBasicMaterial({ color: charData.primaryColor })
+        );
+        ring.rotation.x = Math.PI / 2;
+        ring.position.y = 0.94;
+        bodyGroup.add(ring);
+
+        [-0.23, 0.23].forEach(ax => {
+          const earPod = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.04, 0.04, 0.08, 12),
+            new THREE.MeshStandardMaterial({ color: charData.primaryColor, emissive: charData.primaryColor, emissiveIntensity: 0.5 })
+          );
+          earPod.rotation.z = Math.PI / 2;
+          earPod.position.set(ax, 1.02, 0);
+          bodyGroup.add(earPod);
+        });
+      } else {
+        const torso = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.14, 0.19, 0.44, 20),
+          new THREE.MeshStandardMaterial({ color: charData.secondaryColor, roughness: 0.45 })
+        );
+        torso.position.y = 0.82;
+        torso.castShadow = true;
+        bodyGroup.add(torso);
+
+        const collar = new THREE.Mesh(
+          new THREE.TorusGeometry(0.145, 0.014, 8, 24),
+          new THREE.MeshBasicMaterial({ color: charData.primaryColor })
+        );
+        collar.rotation.x = Math.PI / 2;
+        collar.position.y = 1.03;
+        bodyGroup.add(collar);
+
+        const legMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.7 });
+        [-0.075, 0.075].forEach(lx => {
+          const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.042, 0.58, 12), legMat);
+          leg.position.set(lx, 0.31, 0);
+          bodyGroup.add(leg);
+        });
+      }
+
+      const headGroup = new THREE.Group();
+      headGroup.position.y = charData.id === 'poro' ? 0.98 : 1.24;
+      bodyGroup.add(headGroup);
+
+      const faceMat = new THREE.MeshStandardMaterial({
+        map: faceTextures.normal,
+        roughness: 0.35
+      });
+
+      if (charData.id === 'poro') {
+        const visorGeo = new THREE.SphereGeometry(0.243, 24, 20, -Math.PI * 0.32, Math.PI * 0.64, Math.PI * 0.25, Math.PI * 0.5);
+        visorGeo.rotateY(-Math.PI / 2);
+        const visorMesh = new THREE.Mesh(visorGeo, faceMat);
+        headGroup.add(visorMesh);
+      } else {
+        const headSphere = new THREE.Mesh(new THREE.SphereGeometry(0.19, 28, 24), faceMat);
+        headSphere.rotation.y = -Math.PI / 2;
+        headSphere.castShadow = true;
+        headGroup.add(headSphere);
+
+        const hairMat = new THREE.MeshStandardMaterial({ color: charData.hairColor, roughness: 0.4 });
+        const backHair = new THREE.Mesh(
+          new THREE.SphereGeometry(0.205, 24, 20, 0, Math.PI * 2, 0, Math.PI * 0.48),
+          hairMat
+        );
+        backHair.rotation.x = -0.25;
+        headGroup.add(backHair);
+
+        if (charData.id === 'mina') {
+          [-0.17, 0.17].forEach(sx => {
+            const sideHair = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.045, 0.24, 12), hairMat);
+            sideHair.position.set(sx, -0.04, 0.02);
+            headGroup.add(sideHair);
+
+            const headset = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.045, 0.045, 0.03, 16),
+              new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+            );
+            headset.rotation.z = Math.PI / 2;
+            headset.position.set(sx * 1.15, 0.02, 0.01);
+            headGroup.add(headset);
+          });
+        } else if (charData.id === 'kai') {
+          for (let s = -2; s <= 2; s++) {
+            const spike = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.16, 8), hairMat);
+            spike.position.set(s * 0.06, 0.21, -0.02);
+            spike.rotation.set(-0.3, 0, -s * 0.25);
+            headGroup.add(spike);
+          }
+          const cyberVisor = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.202, 0.202, 0.055, 24, 1, true, -Math.PI * 0.35, Math.PI * 0.7),
+            new THREE.MeshBasicMaterial({ color: 0xf43f5e, transparent: true, opacity: 0.72, side: THREE.DoubleSide })
+          );
+          cyberVisor.position.set(0, 0.03, 0.005);
+          headGroup.add(cyberVisor);
+        } else if (charData.id === 'gensan') {
+          const headband = new THREE.Mesh(
+            new THREE.TorusGeometry(0.195, 0.018, 8, 28),
+            new THREE.MeshBasicMaterial({ color: 0xfbbf24 })
+          );
+          headband.rotation.x = Math.PI / 2;
+          headband.position.y = 0.08;
+          headGroup.add(headband);
+        } else if (charData.id === 'luna') {
+          [-0.21, 0.21].forEach(tx => {
+            const tail = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.36, 14), hairMat);
+            tail.position.set(tx, -0.06, -0.06);
+            tail.rotation.z = tx > 0 ? -0.35 : 0.35;
+            headGroup.add(tail);
+
+            const starPin = new THREE.Mesh(
+              new THREE.OctahedronGeometry(0.04, 0),
+              new THREE.MeshBasicMaterial({ color: 0xfacc15 })
+            );
+            starPin.position.set(tx * 0.85, 0.11, 0.08);
+            headGroup.add(starPin);
+          });
+        }
+      }
+
+      const armPivot = new THREE.Group();
+      armPivot.position.set(0.24, 0.96, 0.05);
+      bodyGroup.add(armPivot);
+
+      const paddle = createNeonPaddleMesh(charData);
+      paddle.position.set(0.04, 0.02, 0.18);
+      armPivot.add(paddle);
+
+      return {
+        root,
+        bodyGroup,
+        headGroup,
+        armPivot,
+        paddle,
+        setMood(mood) {
+          if (faceTextures[mood]) {
+            faceMat.map = faceTextures[mood];
+            faceMat.needsUpdate = true;
+          }
+        }
+      };
+    }
+
+    // ==========================================
+    // 6. プレイヤーラケット・卓球ボール・光の軌跡・衝撃波
+    // ==========================================
+    let selectedPlayerChar = CHARACTERS[0]; // ミナ
+    let selectedCpuChar = CHARACTERS[2];    // カイ
+
+    const playerPaddleHolder = new THREE.Group();
+    playerPaddleHolder.position.set(0, TABLE.H + 0.14, TABLE.L / 2 + 0.16);
+    scene.add(playerPaddleHolder);
+
+    let playerPaddleMesh = createNeonPaddleMesh(selectedPlayerChar);
+    playerPaddleHolder.add(playerPaddleMesh);
+
+    function rebuildPlayerPaddle() {
+      playerPaddleHolder.remove(playerPaddleMesh);
+      playerPaddleMesh = createNeonPaddleMesh(selectedPlayerChar);
+      playerPaddleHolder.add(playerPaddleMesh);
+    }
+
+    const cpuHolder = new THREE.Group();
+    cpuHolder.position.set(0, 0, -TABLE.L / 2 - 0.38);
+    scene.add(cpuHolder);
+
+    let cpuCharacterObj = build3DCharacter(selectedCpuChar);
+    cpuHolder.add(cpuCharacterObj.root);
+
+    function rebuildCpuCharacter() {
+      cpuHolder.remove(cpuCharacterObj.root);
+      cpuCharacterObj = build3DCharacter(selectedCpuChar);
+      cpuHolder.add(cpuCharacterObj.root);
+    }
+
+    // 卓球ボール
+    const ballMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(BALL_RADIUS, 20, 20),
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: 0x38bdf8,
+        emissiveIntensity: 0.85,
+        roughness: 0.15
+      })
+    );
+    ballMesh.castShadow = true;
+    scene.add(ballMesh);
+
+    // 台上のバウンド予測マーカーリング
+    const shadowRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.025, 0.045, 24),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.75 })
+    );
+    shadowRing.rotation.x = -Math.PI / 2;
+    shadowRing.position.y = TABLE.H + 0.003;
+    scene.add(shadowRing);
+
+    // ボールの光の軌跡（26ポイントのトレイル）
+    const TRAIL_LEN = 26;
+    const trailPositions = [];
+    const trailMeshes = [];
+    const trailGeo = new THREE.SphereGeometry(0.022, 10, 10);
+    for (let i = 0; i < TRAIL_LEN; i++) {
+      const m = new THREE.Mesh(
+        trailGeo,
+        new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: (1 - i / TRAIL_LEN) * 0.55
+        })
+      );
+      m.scale.setScalar(1 - i / TRAIL_LEN);
+      scene.add(m);
+      trailMeshes.push(m);
+    }
+
+    // インパクト衝撃波リングプール
+    const shockwaves = [];
+    function spawnShockwave(pos, colorHex = 0x38bdf8, maxScale = 2.2) {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.06, 0.09, 32),
+        new THREE.MeshBasicMaterial({
+          color: colorHex,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.95
+        })
+      );
+      ring.position.copy(pos);
+      ring.lookAt(camera.position);
+      scene.add(ring);
+      shockwaves.push({ mesh: ring, life: 1.0, maxScale });
+    }
+
+    // ==========================================
+    // 7. 【最重要】ネット越え保証の放物線弾道逆算エンジン
+    // ==========================================
+    const GRAVITY = -9.8;
+
+    /**
+     * 現在のボール位置(startPos)から、指定した水平速度(vz)とスピン加速度(aySpin)のもとで、
+     * 1) ネット位置 (z = 0) を「ネット上端 + クリアランス」以上の高さで通過し、
+     * 2) 相手コートの目標着弾点 (targetZ) にバウンドする
+     * 最適な初速 vy を物理式から逆算して返す！
+     *
+     * 鉛直運動方程式: y(t) = y0 + vy * t + 0.5 * ayTotal * t^2
+     * したがって、時刻 t に高さ yTarget を通るための初速は:
+     * vy = (yTarget - y0 - 0.5 * ayTotal * t^2) / t
+     */
+    function computeGuaranteedTrajectoryVy(startPos, vz, targetZ, spinX, netClearance = 0.085) {
+      const ayTotal = GRAVITY - spinX * 2.35; // 重力 + ドライブ下向きマグヌス加速度
+      const y0 = startPos.y;
+      const surfaceY = TABLE.H + BALL_RADIUS;
+
+      // 1. ネット通過時刻 t_net における必要最低初速 vy_for_net
+      const tNet = Math.abs(startPos.z / vz);
+      const minNetPassY = TABLE.H + TABLE.NET_H + BALL_RADIUS + netClearance;
+      const vyForNet = (minNetPassY - y0 - 0.5 * ayTotal * tNet * tNet) / Math.max(tNet, 0.05);
+
+      // 2. 相手コート目標着弾点 targetZ に着地するための初速 vy_for_land
+      const tLand = Math.abs((targetZ - startPos.z) / vz);
+      const vyForLand = (surfaceY - y0 - 0.5 * ayTotal * tLand * tLand) / Math.max(tLand, 0.08);
+
+      // 両方を満たす高い方の初速を採用し、過度なロブにならないよう上限をクランプ
+      const vy = Math.max(vyForNet, vyForLand);
+      return THREE.MathUtils.clamp(vy, 0.65, 4.4);
+    }
+
+    // ==========================================
+    // 8. ゲームステート管理 & 物理シミュレーション
+    // ==========================================
+    const game = {
+      isPlaying: false,
+      mode: 'match',        // 'match' (11pt) | 'endless'
+      difficulty: 'normal', // 'easy' | 'normal' | 'master'
+      state: 'SERVE_READY', // 'SERVE_READY' | 'RALLY' | 'POINT_PAUSE' | 'GAME_OVER'
+      server: 'player',     // 'player' | 'cpu'
+      p1Score: 0,
+      cpuScore: 0,
+      rallyCount: 0,
+      maxRally: 0,
+      overdrive: 0,         // 0 ~ 100
+      overdriveArmed: false,
+      hitStopTimer: 0,
+      pauseTimer: 0,
+      cpuSwingTimer: 0,
+      cpuMoodTimer: 0
+    };
+
+    const ball = {
+      pos: new THREE.Vector3(0, TABLE.H + 0.25, 1.15),
+      vel: new THREE.Vector3(0, 0, 0),
+      spin: new THREE.Vector3(0, 0, 0), // x: トップ/バックスピン, y: サイドカーブスピン
+      lastHitter: null,
+      bouncedOnReceiverSide: false,
+      specialActive: null,
+      trailColor: 0x38bdf8
+    };
+
+    const playerInput = {
+      targetX: 0,
+      targetY: TABLE.H + 0.16,
+      prevX: 0,
+      prevY: TABLE.H + 0.16,
+      velX: 0,
+      velY: 0,
+      swingAnim: 0
+    };
+
+    const DIFFICULTY_CONFIG = {
+      easy:   { cpuSpeed: 2.5, baseShotSpeed: 3.3, errorRate: 0.22, specialChance: 0.15 },
+      normal: { cpuSpeed: 3.6, baseShotSpeed: 4.0, errorRate: 0.10, specialChance: 0.35 },
+      master: { cpuSpeed: 6.2, baseShotSpeed: 5.1, errorRate: 0.01, specialChance: 0.78 }
+    };
+
+    function showCallout(text, colorClass = 'text-amber-300') {
+      const containerEl = document.getElementById('center-callout');
+      const el = document.createElement('div');
+      el.className = `animate-pop text-lg sm:text-2xl font-black tracking-wider drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)] whitespace-nowrap ${colorClass}`;
+      el.textContent = text;
+      containerEl.innerHTML = '';
+      containerEl.appendChild(el);
+    }
+
+    function triggerCutin(charData) {
+      const banner = document.getElementById('cutin-banner');
+      const inner = document.getElementById('cutin-inner');
+      document.getElementById('cutin-icon').textContent = charData.emoji;
+      document.getElementById('cutin-char').textContent = `${charData.enName} OVERDRIVE`;
+      document.getElementById('cutin-move').textContent = charData.specialName;
+
+      banner.classList.remove('hidden');
+      inner.classList.remove('animate-cutin');
+      void inner.offsetWidth;
+      inner.classList.add('animate-cutin');
+
+      setTimeout(() => {
+        banner.classList.add('hidden');
+      }, 1320);
+    }
+
+    function updateOverdriveUI() {
+      const pct = Math.min(100, Math.round(game.overdrive));
+      document.getElementById('od-percent').textContent = `${pct}%`;
+      document.getElementById('od-bar').style.width = `${pct}%`;
+
+      const btn = document.getElementById('btn-overdrive');
+      if (pct >= 100) {
+        btn.disabled = false;
+        btn.className = 'rounded-xl px-3.5 py-2 text-xs sm:text-sm font-black text-white bg-gradient-to-r from-amber-500 via-rose-500 to-fuchsia-600 overdrive-ready cursor-pointer';
+        btn.textContent = game.overdriveArmed ? '🔥 発動待機中！' : '⚡ 必殺ショット';
+      } else {
+        btn.disabled = true;
+        btn.className = 'rounded-xl px-3.5 py-2 text-xs sm:text-sm font-black bg-slate-800 text-slate-500 border border-white/10';
+        btn.textContent = '⚡ 必殺ショット';
+      }
+    }
+
+    function updateScoreHUD() {
+      document.getElementById('hud-p1-score').textContent = game.p1Score;
+      document.getElementById('hud-cpu-score').textContent = game.cpuScore;
+      document.getElementById('hud-rally').textContent = game.rallyCount;
+
+      const p1ServeDot = document.getElementById('hud-p1-serve');
+      const cpuServeDot = document.getElementById('hud-cpu-serve');
+      if (game.mode === 'endless') {
+        p1ServeDot.classList.add('hidden');
+        cpuServeDot.classList.add('hidden');
+      } else {
+        p1ServeDot.classList.toggle('hidden', game.server !== 'player');
+        cpuServeDot.classList.toggle('hidden', game.server !== 'cpu');
+      }
+    }
+
+    function prepareServe() {
+      game.state = 'SERVE_READY';
+      game.rallyCount = 0;
+      ball.spin.set(0, 0, 0);
+      ball.specialActive = null;
+      ball.trailColor = 0x38bdf8;
+      ball.bouncedOnReceiverSide = false;
+      trailPositions.length = 0;
+
+      const prompt = document.getElementById('serve-prompt');
+      if (game.server === 'player' || game.mode === 'endless') {
+        prompt.classList.remove('hidden');
+        ball.pos.set(playerPaddleHolder.position.x, TABLE.H + 0.24, TABLE.L / 2 - 0.14);
+        ball.vel.set(0, 0, 0);
+      } else {
+        prompt.classList.add('hidden');
+        ball.pos.set(cpuHolder.position.x, TABLE.H + 0.24, -TABLE.L / 2 + 0.16);
+        ball.vel.set(0, 0, 0);
+        game.pauseTimer = 0.85;
+      }
+      updateScoreHUD();
+    }
+
+    // プレイヤーサーブ発射（ネット越え放物線計算付き）
+    function executePlayerServe() {
+      if (!game.isPlaying || game.state !== 'SERVE_READY') return;
+      if (game.server !== 'player' && game.mode !== 'endless') return;
+
+      document.getElementById('serve-prompt').classList.add('hidden');
+      game.state = 'RALLY';
+      ball.lastHitter = 'player';
+      ball.bouncedOnReceiverSide = false;
+
+      // サーブ発射位置を少し高い打点にセットし、相手コート中央〜奥(-0.85)へ綺麗な放物線で飛ばす
+      ball.pos.set(playerPaddleHolder.position.x, Math.max(playerPaddleHolder.position.y + 0.08, TABLE.H + 0.24), TABLE.L / 2 - 0.12);
+
+      const targetX = THREE.MathUtils.clamp(-playerInput.targetX * 0.55 + (Math.random() - 0.5) * 0.35, -0.55, 0.55);
+      const targetZ = -0.85; // 相手コート内の安全着弾ゾーン
+      const speedZ = -(3.65 + selectedPlayerChar.stats.power * 0.12);
+      const spinX = THREE.MathUtils.clamp(playerInput.velY * 0.35 + 0.25, -0.6, 1.2);
+      const spinY = THREE.MathUtils.clamp(playerInput.velX * 0.45, -1.5, 1.5);
+
+      const tFlight = Math.abs((targetZ - ball.pos.z) / speedZ);
+      // 横回転カーブの曲がり分も考慮して着弾点 targetX を狙う
+      const vx = (targetX - ball.pos.x - 0.5 * (spinY * 2.45) * tFlight * tFlight) / tFlight;
+      const vy = computeGuaranteedTrajectoryVy(ball.pos, speedZ, targetZ, spinX, 0.11);
+
+      ball.vel.set(vx, vy, speedZ);
+      ball.spin.set(spinX, spinY, 0);
+
+      playerInput.swingAnim = 1.0;
+      AudioEngine.playPaddleHit(0.7, false);
+      spawnShockwave(ball.pos, selectedPlayerChar.primaryColor, 1.6);
+    }
+
+    // CPUサーブ発射（ネット越え放物線計算付き）
+    function executeCpuServe() {
+      game.state = 'RALLY';
+      ball.lastHitter = 'cpu';
+      ball.bouncedOnReceiverSide = false;
+
+      ball.pos.set(cpuHolder.position.x, TABLE.H + 0.26, -TABLE.L / 2 + 0.15);
+
+      const diff = DIFFICULTY_CONFIG[game.difficulty];
+      const targetX = (Math.random() - 0.5) * 0.95;
+      const targetZ = 0.85; // プレイヤーコート内の着弾ゾーン
+      const speedZ = diff.baseShotSpeed * 0.92;
+      const spinX = 0.35;
+      const spinY = (Math.random() - 0.5) * 1.1;
+
+      const tFlight = Math.abs((targetZ - ball.pos.z) / speedZ);
+      const vx = (targetX - ball.pos.x - 0.5 * (spinY * 2.45) * tFlight * tFlight) / tFlight;
+      const vy = computeGuaranteedTrajectoryVy(ball.pos, speedZ, targetZ, spinX, 0.11);
+
+      ball.vel.set(vx, vy, speedZ);
+      ball.spin.set(spinX, spinY, 0);
+
+      game.cpuSwingTimer = 0.45;
+      AudioEngine.playPaddleHit(0.7, false);
+      spawnShockwave(ball.pos, selectedCpuChar.primaryColor, 1.6);
+    }
+
+    function handlePointScored(winner, reasonText) {
+      if (game.state === 'POINT_PAUSE' || game.state === 'GAME_OVER') return;
+      game.state = 'POINT_PAUSE';
+      game.pauseTimer = 1.3;
+
+      if (game.mode === 'endless') {
+        showCallout(`RALLY END! 記録: ${game.rallyCount}回`, 'text-amber-300');
+        AudioEngine.playPoint(false);
+        game.server = 'player';
+        return;
+      }
+
+      if (winner === 'player') {
+        game.p1Score++;
+        cpuCharacterObj.setMood('surprised');
+        showCallout(`POINT! (${reasonText})`, 'text-sky-300');
+        AudioEngine.playPoint(true);
+      } else {
+        game.cpuScore++;
+        cpuCharacterObj.setMood('happy');
+        showCallout(`CPU POINT (${reasonText})`, 'text-rose-400');
+        AudioEngine.playPoint(false);
+      }
+      game.cpuMoodTimer = 1.3;
+
+      const totalPts = game.p1Score + game.cpuScore;
+      if (game.p1Score >= 10 && game.cpuScore >= 10) {
+        game.server = game.server === 'player' ? 'cpu' : 'player';
+      } else if (totalPts % 2 === 0) {
+        game.server = game.server === 'player' ? 'cpu' : 'player';
+      }
+
+      updateScoreHUD();
+
+      if ((game.p1Score >= 11 || game.cpuScore >= 11) && Math.abs(game.p1Score - game.cpuScore) >= 2) {
+        game.state = 'GAME_OVER';
+        setTimeout(() => {
+          if (game.isPlaying && game.state === 'GAME_OVER') showMatchResult(game.p1Score > game.cpuScore);
+        }, 950);
+      }
+    }
+
+    function showMatchResult(isWin) {
+      const modal = document.getElementById('result-modal');
+      modal.classList.remove('hidden');
+      document.getElementById('result-emoji').textContent = isWin ? '🏆' : '💦';
+      document.getElementById('result-title').textContent = isWin ? 'CHAMPION VICTORY!!' : 'GOOD GAME...';
+      document.getElementById('result-title').className = `text-2xl sm:text-3xl font-black mb-1 ${isWin ? 'text-amber-300' : 'text-rose-400'}`;
+      document.getElementById('result-subtitle').textContent = isWin
+        ? `${selectedPlayerChar.name}の華麗なテクニックが勝利を掴んだ！`
+        : `${selectedCpuChar.name}の猛攻に惜敗！リベンジしよう！`;
+      document.getElementById('res-p1-name').textContent = selectedPlayerChar.name;
+      document.getElementById('res-p1-score').textContent = game.p1Score;
+      document.getElementById('res-cpu-name').textContent = selectedCpuChar.name;
+      document.getElementById('res-cpu-score').textContent = game.cpuScore;
+      document.getElementById('res-stats').textContent = `最大連続ラリー: ${game.maxRally}回`;
+    }
+
+    // 必殺ショットパラメータ適用（すべてネット越え放物線計算で確実にコート奥へ打ち込む！）
+    function applySignatureShot(charData, isFromPlayer) {
+      const dirZ = isFromPlayer ? -1 : 1;
+      const targetZ = dirZ * 1.05; // 相手エンドライン手前ギリギリを狙う深いショット
+      ball.specialActive = charData.specialType;
+      ball.trailColor = charData.accentColor;
+
+      let speedZ = dirZ * 5.2;
+      let spinX = 1.5;
+      let spinY = 0;
+      let targetX = THREE.MathUtils.clamp((Math.random() - 0.5) * 1.05, -0.58, 0.58);
+
+      if (charData.specialType === 'prism_drive') {
+        // ミナ：強烈ドライブ回転＋バウンド後急加速
+        speedZ = dirZ * 5.3;
+        spinX = 2.4;
+      } else if (charData.specialType === 'gravity_curve') {
+        // ポロ：大外からえぐる超カーブ
+        const side = ball.pos.x >= 0 ? -1 : 1;
+        targetX = side * 0.56;
+        speedZ = dirZ * 4.7;
+        spinX = 0.7;
+        spinY = -side * 3.4;
+      } else if (charData.specialType === 'railgun') {
+        // カイ：超高速レーザー直線スマッシュ
+        speedZ = dirZ * 6.4;
+        spinX = 1.4;
+      } else if (charData.specialType === 'knuckle') {
+        // ゲンさん：揺れながら急ブレーキする幻惑ナックル
+        speedZ = dirZ * 4.1;
+        spinX = -0.8;
+      } else if (charData.specialType === 'meteor') {
+        // ルナ：急降下メテオスマッシュ
+        speedZ = dirZ * 5.8;
+        spinX = 2.6;
+      }
+
+      const tFlight = Math.abs((targetZ - ball.pos.z) / speedZ);
+      const vx = (targetX - ball.pos.x - 0.5 * (spinY * 2.45) * tFlight * tFlight) / tFlight;
+      const vy = computeGuaranteedTrajectoryVy(ball.pos, speedZ, targetZ, spinX, 0.065);
+
+      ball.vel.set(vx, vy, speedZ);
+      ball.spin.set(spinX, spinY, 0);
+
+      game.hitStopTimer = 0.09;
+      triggerCutin(charData);
+      AudioEngine.playPaddleHit(1.0, true);
+      spawnShockwave(ball.pos, charData.accentColor, 3.4);
+    }
+
+    // ==========================================
+    // 9. 入力ハンドリング（マウス＆iPad/スマホタッチ両対応）
+    // ==========================================
+    function updatePointerPosition(clientX, clientY) {
+      const nx = (clientX / window.innerWidth) * 2 - 1;
+      const ny = -(clientY / window.innerHeight) * 2 + 1;
+
+      playerInput.targetX = THREE.MathUtils.clamp(nx * 1.12, -0.95, 0.95);
+      playerInput.targetY = THREE.MathUtils.clamp(TABLE.H + 0.18 + ny * 0.34, TABLE.H + 0.04, TABLE.H + 0.56);
+    }
+
+    // 3Dキャンバス上のタッチ/マウス操作
+    container.addEventListener('pointerdown', e => {
+      if (!game.isPlaying) return;
+      updatePointerPosition(e.clientX, e.clientY);
+      AudioEngine.init();
+
+      if (e.button === 2 && game.overdrive >= 100) {
+        game.overdriveArmed = true;
+        updateOverdriveUI();
+      } else if (game.state === 'SERVE_READY') {
+        executePlayerServe();
+      }
+    });
+
+    window.addEventListener('pointermove', e => {
+      updatePointerPosition(e.clientX, e.clientY);
+    });
+
+    container.addEventListener('contextmenu', e => e.preventDefault());
+
+    // サーブボタン直接タップでも即発射
+    document.getElementById('btn-serve-action').addEventListener('click', e => {
+      e.stopPropagation();
+      AudioEngine.init();
+      executePlayerServe();
+    });
+
+    window.addEventListener('keydown', e => {
+      if (game.isPlaying && e.code === 'Space' && !e.repeat && !e.target.closest('button, a')) {
+        e.preventDefault();
+        if (game.state === 'SERVE_READY') {
+          executePlayerServe();
+        } else if (game.overdrive >= 100) {
+          game.overdriveArmed = true;
+          updateOverdriveUI();
+        }
+      }
+    });
+
+    document.getElementById('btn-overdrive').addEventListener('click', e => {
+      e.stopPropagation();
+      if (game.overdrive >= 100) {
+        game.overdriveArmed = !game.overdriveArmed;
+        updateOverdriveUI();
+        if (game.overdriveArmed) {
+          showCallout('⚡ OVERDRIVE READY!! 打ち返せ！', 'text-amber-300');
+        }
+      }
+    });
+
+    // ==========================================
+    // 10. 物理シミュレーション更新ステップ
+    // ==========================================
+    function stepPhysics(dt) {
+      // 1. プレイヤーラケットの滑らかな追従＆スイング速度計算
+      const speedStat = 15 + selectedPlayerChar.stats.speed * 2.2;
+      const lerpAlpha = Math.min(1, dt * speedStat);
+
+      playerInput.prevX = playerPaddleHolder.position.x;
+      playerInput.prevY = playerPaddleHolder.position.y;
+
+      playerPaddleHolder.position.x = THREE.MathUtils.lerp(playerPaddleHolder.position.x, playerInput.targetX, lerpAlpha);
+      playerPaddleHolder.position.y = THREE.MathUtils.lerp(playerPaddleHolder.position.y, playerInput.targetY, lerpAlpha);
+
+      playerInput.velX = (playerPaddleHolder.position.x - playerInput.prevX) / Math.max(dt, 0.005);
+      playerInput.velY = (playerPaddleHolder.position.y - playerInput.prevY) / Math.max(dt, 0.005);
+
+      if (playerInput.swingAnim > 0) {
+        playerInput.swingAnim = Math.max(0, playerInput.swingAnim - dt * 4.5);
+      }
+      const swingPitch = -0.25 - playerInput.swingAnim * 0.55;
+      const swingRoll = -playerPaddleHolder.position.x * 0.45;
+      playerPaddleHolder.rotation.set(swingPitch, -playerPaddleHolder.position.x * 0.25, swingRoll);
+
+      // 2. 待機中・ポーズ中の処理
+      if (!game.isPlaying) {
+        const t = performance.now() * 0.002;
+        ball.pos.set(Math.sin(t) * 0.55, TABLE.H + 0.25 + Math.abs(Math.sin(t * 2.2)) * 0.28, Math.cos(t) * 1.05);
+        ballMesh.position.copy(ball.pos);
+        return;
+      }
+
+      if (game.state === 'SERVE_READY') {
+        if (game.server === 'player' || game.mode === 'endless') {
+          ball.pos.set(
+            playerPaddleHolder.position.x,
+            playerPaddleHolder.position.y + 0.08 + Math.sin(performance.now() * 0.008) * 0.025,
+            TABLE.L / 2 - 0.12
+          );
+        } else {
+          game.pauseTimer -= dt;
+          if (game.pauseTimer <= 0) executeCpuServe();
+        }
+        ballMesh.position.copy(ball.pos);
+        return;
+      }
+
+      if (game.state === 'POINT_PAUSE') {
+        game.pauseTimer -= dt;
+        if (game.pauseTimer <= 0) prepareServe();
+        return;
+      }
+
+      if (game.state !== 'RALLY') return;
+
+      // 3. ボールの空中物理（重力＋マグヌス効果スピン＋ナックル揺れ）
+      ball.vel.y += GRAVITY * dt;
+      ball.vel.y -= ball.spin.x * 2.35 * dt;
+      ball.vel.x += ball.spin.y * 2.45 * dt;
+
+      if (ball.specialActive === 'knuckle') {
+        ball.vel.x += Math.sin(performance.now() * 0.035) * 4.2 * dt;
+      }
+
+      ball.pos.addScaledVector(ball.vel, dt);
+
+      // 4. 卓球台天板でのバウンド判定
+      const onTableX = Math.abs(ball.pos.x) <= TABLE.W / 2 + 0.03;
+      const onTableZ = Math.abs(ball.pos.z) <= TABLE.L / 2 + 0.03;
+
+      if (ball.vel.y < 0 && ball.pos.y <= TABLE.H + BALL_RADIUS && ball.pos.y >= TABLE.H - 0.09 && onTableX && onTableZ) {
+        ball.pos.y = TABLE.H + BALL_RADIUS;
+        // バウンド後の跳ね返り高さ（ラリーが繋がりやすい適度な反発）
+        ball.vel.y = Math.max(1.85, Math.abs(ball.vel.y) * 0.86);
+
+        // スピンによるバウンド後の速度変化（ドライブ＝急加速、カット＝減速）
+        const zDir = Math.sign(ball.vel.z);
+        ball.vel.z += zDir * ball.spin.x * 0.55;
+        ball.vel.x += ball.spin.y * 0.32;
+
+        if (ball.lastHitter === 'player' && ball.pos.z < 0) {
+          ball.bouncedOnReceiverSide = true;
+        } else if (ball.lastHitter === 'cpu' && ball.pos.z > 0) {
+          ball.bouncedOnReceiverSide = true;
+        }
+
+        AudioEngine.playTableBounce(Math.abs(ball.vel.z) / 6);
+        spawnShockwave(new THREE.Vector3(ball.pos.x, TABLE.H + 0.005, ball.pos.z), ball.trailColor, 0.9);
+      }
+
+      // 5. ネット接触判定（放物線逆算により通常はクリアするが、極端な場合のみ判定）
+      if (Math.abs(ball.pos.z) < 0.025 && ball.pos.y < TABLE.H + TABLE.NET_H && Math.abs(ball.pos.x) <= TABLE.W / 2 + 0.06) {
+        ball.vel.z *= -0.25;
+        ball.vel.y = 0.8;
+        handlePointScored(ball.lastHitter === 'player' ? 'cpu' : 'player', 'NET');
+        return;
+      }
+
+      // 6. プレイヤーラケットとの打ち返し判定（手前側 Z > 0.7）
+      if (ball.vel.z > 0 && ball.pos.z >= TABLE.L / 2 - 0.18 && ball.pos.z <= TABLE.L / 2 + 0.48) {
+        const dx = ball.pos.x - playerPaddleHolder.position.x;
+        const dy = ball.pos.y - playerPaddleHolder.position.y;
+        const hitRadius = 0.28; // iPadの指操作でも気持ちよく打ち返せるスイートスポット
+
+        if (Math.hypot(dx, dy) <= hitRadius) {
+          ball.pos.z = TABLE.L / 2 - 0.16;
+          ball.lastHitter = 'player';
+          ball.bouncedOnReceiverSide = false;
+          game.rallyCount++;
+          game.maxRally = Math.max(game.maxRally, game.rallyCount);
+          playerInput.swingAnim = 1.0;
+
+          game.overdrive = Math.min(100, game.overdrive + 25);
+
+          const swingSpeed = Math.hypot(playerInput.velX, playerInput.velY);
+          const triggerSpecial = game.overdrive >= 100 && (game.overdriveArmed || swingSpeed > 3.6);
+
+          if (triggerSpecial) {
+            game.overdrive = 0;
+            game.overdriveArmed = false;
+            applySignatureShot(selectedPlayerChar, true);
+          } else {
+            ball.specialActive = null;
+
+            // スイングベクトルからドライブ・カット・カーブを計算
+            const spinFactor = 0.75 + selectedPlayerChar.stats.spin * 0.12;
+            const topSpin = THREE.MathUtils.clamp(playerInput.velY * 0.45 * spinFactor, -0.9, 2.0);
+            const sideSpin = THREE.MathUtils.clamp(playerInput.velX * 0.52 * spinFactor, -2.2, 2.2);
+            ball.spin.set(topSpin, sideSpin, 0);
+
+            const powerBonus = 1 + selectedPlayerChar.stats.power * 0.045 + Math.min(0.32, game.rallyCount * 0.014);
+            const speedZ = -(3.85 + Math.min(1.4, swingSpeed * 0.25)) * powerBonus;
+
+            // 相手コート内の目標着弾点（targetX, targetZ）を決定し、ネット越え放物線初速を逆算！
+            const targetX = THREE.MathUtils.clamp(ball.pos.x * 0.45 + dx * 2.2 + playerInput.velX * 0.16, -0.60, 0.60);
+            const targetZ = THREE.MathUtils.clamp(-0.78 - Math.min(0.35, swingSpeed * 0.08), -1.12, -0.68);
+            const tFlight = Math.abs((targetZ - ball.pos.z) / speedZ);
+
+            const vx = (targetX - ball.pos.x - 0.5 * (sideSpin * 2.45) * tFlight * tFlight) / tFlight;
+            const vy = computeGuaranteedTrajectoryVy(ball.pos, speedZ, targetZ, topSpin, 0.085);
+
+            ball.vel.set(vx, vy, speedZ);
+
+            // スピン種別バッジ表示
+            const badge = document.getElementById('hud-spin-badge');
+            if (topSpin > 0.7) {
+              ball.trailColor = 0xf43f5e;
+              badge.textContent = '🔥 DRIVE';
+              badge.className = 'text-[9px] font-bold px-1.5 py-0.2 rounded bg-rose-500/30 text-rose-200 mt-0.5';
+            } else if (Math.abs(sideSpin) > 0.8) {
+              ball.trailColor = 0xc084fc;
+              badge.textContent = '🌀 CURVE';
+              badge.className = 'text-[9px] font-bold px-1.5 py-0.2 rounded bg-purple-500/30 text-purple-200 mt-0.5';
+            } else if (topSpin < -0.4) {
+              ball.trailColor = 0x34d399;
+              badge.textContent = '❄️ CUT';
+              badge.className = 'text-[9px] font-bold px-1.5 py-0.2 rounded bg-emerald-500/30 text-emerald-200 mt-0.5';
+            } else {
+              ball.trailColor = 0x38bdf8;
+              badge.textContent = 'NORMAL';
+              badge.className = 'text-[9px] font-bold px-1.5 py-0.2 rounded bg-white/10 text-slate-300 mt-0.5';
+            }
+
+            AudioEngine.playPaddleHit(Math.min(1, swingSpeed / 4 + 0.5), false);
+            spawnShockwave(ball.pos, ball.trailColor, 1.5);
+          }
+
+          updateScoreHUD();
+          updateOverdriveUI();
+        }
+      }
+
+      // 7. CPUのAI移動＆ネット越え保証打ち返し判定（奥側 Z < -0.7）
+      const diff = DIFFICULTY_CONFIG[game.difficulty];
+      const desiredCpuX = ball.vel.z < 0
+        ? THREE.MathUtils.clamp(ball.pos.x * 0.92, -0.78, 0.78)
+        : Math.sin(performance.now() * 0.0025) * 0.25;
+      cpuHolder.position.x = THREE.MathUtils.lerp(cpuHolder.position.x, desiredCpuX, Math.min(1, dt * diff.cpuSpeed));
+
+      if (ball.vel.z < 0 && ball.pos.z <= -TABLE.L / 2 + 0.16 && ball.pos.z >= -TABLE.L / 2 - 0.38) {
+        const distToCpu = Math.abs(ball.pos.x - cpuHolder.position.x);
+        const canReach = distToCpu <= 0.45 && Math.random() > (diff.errorRate * (ball.specialActive ? 1.8 : 0.55));
+
+        if (canReach) {
+          ball.pos.z = -TABLE.L / 2 + 0.16;
+          ball.lastHitter = 'cpu';
+          ball.bouncedOnReceiverSide = false;
+          game.rallyCount++;
+          game.maxRally = Math.max(game.maxRally, game.rallyCount);
+          game.cpuSwingTimer = 0.45;
+
+          if (game.rallyCount >= 4 && Math.random() < diff.specialChance * 0.35) {
+            cpuCharacterObj.setMood('smash');
+            game.cpuMoodTimer = 1.0;
+            applySignatureShot(selectedCpuChar, false);
+          } else {
+            ball.specialActive = null;
+            ball.trailColor = selectedCpuChar.primaryColor;
+            const speedMult = 1 + Math.min(0.32, game.rallyCount * 0.014);
+            const speedZ = diff.baseShotSpeed * speedMult;
+            const spinX = 0.4;
+            const spinY = (Math.random() - 0.5) * 1.4;
+
+            const targetX = THREE.MathUtils.clamp((Math.random() - 0.5) * 1.15, -0.60, 0.60);
+            const targetZ = 0.85;
+            const tFlight = Math.abs((targetZ - ball.pos.z) / speedZ);
+
+            const vx = (targetX - ball.pos.x - 0.5 * (spinY * 2.45) * tFlight * tFlight) / tFlight;
+            const vy = computeGuaranteedTrajectoryVy(ball.pos, speedZ, targetZ, spinX, 0.09);
+
+            ball.vel.set(vx, vy, speedZ);
+            ball.spin.set(spinX, spinY, 0);
+
+            AudioEngine.playPaddleHit(0.75, false);
+            spawnShockwave(ball.pos, selectedCpuChar.primaryColor, 1.5);
+          }
+          updateScoreHUD();
+        }
+      }
+
+      // 8. アウト・失点判定
+      if (ball.pos.y < TABLE.H - 0.32 || Math.abs(ball.pos.z) > TABLE.L / 2 + 0.72 || Math.abs(ball.pos.x) > TABLE.W / 2 + 0.68) {
+        if (ball.pos.z > TABLE.L / 2 + 0.45) {
+          handlePointScored('cpu', ball.bouncedOnReceiverSide ? 'PASSING' : 'OUT');
+        } else if (ball.pos.z < -TABLE.L / 2 - 0.38) {
+          handlePointScored('player', ball.bouncedOnReceiverSide ? 'SMASH ACE!' : 'CPU MISS');
+        } else {
+          handlePointScored(ball.lastHitter === 'player' ? 'cpu' : 'player', 'OUT');
+        }
+      }
+    }
+
+    // ==========================================
+    // 11. UIセットアップ（キャラクターカード・ボタン連携）
+    // ==========================================
+    function renderCharacterSelectors() {
+      const p1List = document.getElementById('p1-char-list');
+      const cpuList = document.getElementById('cpu-char-list');
+      p1List.innerHTML = '';
+      cpuList.innerHTML = '';
+
+      CHARACTERS.forEach(c => {
+        const pCard = document.createElement('button');
+        pCard.type = 'button';
+        pCard.className = `char-card rounded-xl p-1.5 flex flex-col items-center gap-0.5 ${selectedPlayerChar.id === c.id ? 'selected-player' : ''}`;
+        pCard.innerHTML = `
+          <span class="text-xl sm:text-2xl">${c.emoji}</span>
+          <span class="text-[10px] sm:text-[11px] font-black text-white truncate w-full text-center">${c.name}</span>
+        `;
+        pCard.addEventListener('click', () => {
+          selectedPlayerChar = c;
+          rebuildPlayerPaddle();
+          renderCharacterSelectors();
+          AudioEngine.playPaddleHit(0.5, false);
+        });
+        p1List.appendChild(pCard);
+
+        const cCard = document.createElement('button');
+        cCard.type = 'button';
+        cCard.className = `char-card rounded-xl p-1.5 flex flex-col items-center gap-0.5 ${selectedCpuChar.id === c.id ? 'selected-cpu' : ''}`;
+        cCard.innerHTML = `
+          <span class="text-xl sm:text-2xl">${c.emoji}</span>
+          <span class="text-[10px] sm:text-[11px] font-black text-white truncate w-full text-center">${c.name}</span>
+        `;
+        cCard.addEventListener('click', () => {
+          selectedCpuChar = c;
+          rebuildCpuCharacter();
+          renderCharacterSelectors();
+          AudioEngine.playPaddleHit(0.5, false);
+        });
+        cpuList.appendChild(cCard);
+      });
+
+      const renderStats = (c) => `
+        <div class="flex items-center justify-between mb-1">
+          <span class="font-black text-white">${c.emoji} ${c.name} <span class="text-[10px] font-normal text-slate-400">(${c.role})</span></span>
+          <span class="text-[10px] font-bold text-amber-300">必殺: ${c.specialName.replace('！！', '')}</span>
+        </div>
+        <p class="text-[11px] text-slate-300 leading-snug mb-1.5">${c.desc}</p>
+        <div class="flex gap-3 text-[10px] font-mono text-slate-300">
+          <span>SPD: ${'★'.repeat(c.stats.speed)}${'☆'.repeat(5 - c.stats.speed)}</span>
+          <span>SPN: ${'★'.repeat(c.stats.spin)}${'☆'.repeat(5 - c.stats.spin)}</span>
+          <span>PWR: ${'★'.repeat(c.stats.power)}${'☆'.repeat(5 - c.stats.power)}</span>
+        </div>
+      `;
+
+      document.getElementById('p1-selected-badge').textContent = selectedPlayerChar.name;
+      document.getElementById('cpu-selected-badge').textContent = selectedCpuChar.name;
+      document.getElementById('p1-char-detail').innerHTML = renderStats(selectedPlayerChar);
+      document.getElementById('cpu-char-detail').innerHTML = renderStats(selectedCpuChar);
+    }
+
+    document.querySelectorAll('.stage-select-btn').forEach(btn => {
+      btn.addEventListener('click', () => setStage(btn.dataset.stage));
+    });
+
+    document.querySelectorAll('.mode-select-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.mode-select-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        game.mode = btn.dataset.mode;
+      });
+    });
+
+    document.querySelectorAll('.diff-select-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.diff-select-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        game.difficulty = btn.dataset.diff;
+      });
+    });
+
+    function startNewMatch() {
+      AudioEngine.init();
+      AudioEngine.startBGM(activeStage);
+
+      game.isPlaying = true;
+      game.p1Score = 0;
+      game.cpuScore = 0;
+      game.rallyCount = 0;
+      game.maxRally = 0;
+      game.overdrive = 0;
+      game.overdriveArmed = false;
+      game.server = 'player';
+
+      document.getElementById('hud-p1-avatar').textContent = selectedPlayerChar.emoji;
+      document.getElementById('hud-p1-name').textContent = selectedPlayerChar.name;
+      document.getElementById('hud-cpu-avatar').textContent = selectedCpuChar.emoji;
+      document.getElementById('hud-cpu-name').textContent = selectedCpuChar.name;
+      document.getElementById('hud-mode-label').textContent = game.mode === 'match' ? '11PT MATCH' : 'ENDLESS RALLY';
+
+      document.getElementById('menu-overlay').classList.add('hidden');
+      document.getElementById('result-modal').classList.add('hidden');
+      document.getElementById('game-hud').classList.remove('hidden');
+
+      cpuCharacterObj.setMood('normal');
+      updateOverdriveUI();
+      prepareServe();
+    }
+
+    document.getElementById('btn-start-match').addEventListener('click', startNewMatch);
+    document.getElementById('btn-rematch').addEventListener('click', startNewMatch);
+
+    document.getElementById('btn-back-to-menu').addEventListener('click', () => {
+      game.isPlaying = false;
+      document.getElementById('result-modal').classList.add('hidden');
+      document.getElementById('game-hud').classList.add('hidden');
+      document.getElementById('menu-overlay').classList.remove('hidden');
+    });
+
+    document.getElementById('btn-hud-menu').addEventListener('click', () => {
+      game.isPlaying = false;
+      document.getElementById('game-hud').classList.add('hidden');
+      document.getElementById('menu-overlay').classList.remove('hidden');
+    });
+
+    const STAGE_ORDER = ['cyber', 'space', 'onsen'];
+    document.getElementById('btn-hud-stage').addEventListener('click', () => {
+      const next = STAGE_ORDER[(STAGE_ORDER.indexOf(activeStage) + 1) % STAGE_ORDER.length];
+      setStage(next);
+    });
+
+    document.getElementById('btn-hud-sound').addEventListener('click', () => AudioEngine.toggle());
+    document.getElementById('btn-menu-sound').addEventListener('click', () => AudioEngine.toggle());
+
+    function resizeCourt() {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.zoom = Math.min(1, camera.aspect / 0.84);
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+    window.addEventListener('resize', resizeCourt);
+    resizeCourt();
+
+    // ==========================================
+    // 12. メインアニメーション＆レンダリングループ
+    // ==========================================
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.04);
+      const elapsed = clock.elapsedTime;
+
+      if (game.hitStopTimer > 0) {
+        game.hitStopTimer -= dt;
+      } else {
+        stepPhysics(dt);
+      }
+
+      ballMesh.position.copy(ball.pos);
+      ballMesh.material.emissive.setHex(ball.trailColor);
+
+      shadowRing.position.x = ball.pos.x;
+      shadowRing.position.z = ball.pos.z;
+      shadowRing.visible = Math.abs(ball.pos.x) <= TABLE.W / 2 && Math.abs(ball.pos.z) <= TABLE.L / 2;
+      shadowRing.material.color.setHex(ball.trailColor);
+
+      trailPositions.unshift(ball.pos.clone());
+      if (trailPositions.length > TRAIL_LEN) trailPositions.pop();
+      for (let i = 0; i < TRAIL_LEN; i++) {
+        const tm = trailMeshes[i];
+        if (trailPositions[i]) {
+          tm.visible = true;
+          tm.position.copy(trailPositions[i]);
+          tm.material.color.setHex(ball.trailColor);
+        } else {
+          tm.visible = false;
+        }
+      }
+
+      if (cpuCharacterObj) {
+        const bounce = selectedCpuChar.id === 'poro'
+          ? Math.sin(elapsed * 4.5) * 0.045
+          : Math.abs(Math.sin(elapsed * (selectedCpuChar.id === 'luna' ? 5.5 : 3.2))) * (selectedCpuChar.id === 'luna' ? 0.055 : 0.02);
+        cpuCharacterObj.bodyGroup.position.y = bounce;
+
+        const lookAngle = THREE.MathUtils.clamp((ball.pos.x - cpuHolder.position.x) * 0.6, -0.5, 0.5);
+        cpuCharacterObj.headGroup.rotation.y = lookAngle;
+
+        if (game.cpuSwingTimer > 0) {
+          game.cpuSwingTimer -= dt;
+          const swingPhase = Math.sin((1 - game.cpuSwingTimer / 0.45) * Math.PI);
+          cpuCharacterObj.armPivot.rotation.x = -0.4 + swingPhase * 1.5;
+          cpuCharacterObj.armPivot.rotation.y = swingPhase * 0.8;
+        } else {
+          cpuCharacterObj.armPivot.rotation.x = Math.sin(elapsed * 3) * 0.1;
+          cpuCharacterObj.armPivot.rotation.y = 0;
+        }
+
+        if (game.cpuMoodTimer > 0) {
+          game.cpuMoodTimer -= dt;
+          if (game.cpuMoodTimer <= 0) cpuCharacterObj.setMood('normal');
+        }
+      }
+
+      if (activeStage === 'space' && earthMesh) {
+        earthMesh.rotation.y += dt * 0.06;
+      } else if (activeStage === 'onsen') {
+        steamParticles.forEach((s, idx) => {
+          s.position.y += dt * (0.45 + (idx % 3) * 0.12);
+          if (s.position.y > 3.8) s.position.y = 0.2;
+        });
+      }
+
+      for (let i = shockwaves.length - 1; i >= 0; i--) {
+        const sw = shockwaves[i];
+        sw.life -= dt * 2.4;
+        if (sw.life <= 0) {
+          scene.remove(sw.mesh);
+          sw.mesh.geometry.dispose();
+          sw.mesh.material.dispose();
+          shockwaves.splice(i, 1);
+        } else {
+          const s = 1 + (1 - sw.life) * sw.maxScale * 4;
+          sw.mesh.scale.setScalar(s);
+          sw.mesh.material.opacity = sw.life * 0.85;
+        }
+      }
+
+      const targetCamX = playerPaddleHolder.position.x * 0.35;
+      camera.position.x = THREE.MathUtils.lerp(camera.position.x, targetCamX, 0.06);
+      camera.lookAt(ball.pos.x * 0.18, 0.72, -0.42);
+
+      renderer.render(scene, camera);
+    }
+
+    renderCharacterSelectors();
+    animate();
+  </script>
+</body>
+</html>

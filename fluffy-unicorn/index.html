@@ -1,0 +1,1626 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>モフモフ・ユニコーン 3D — GPU Fur Simulation</title>
+  <link rel="stylesheet" href="./interface.css" />
+  <script type="importmap">
+    { "imports": { "three": "../machu-picchu/vendor/three.module.min.js" } }
+  </script>
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'Hiragino Maru Gothic ProN', 'Yu Gothic', system-ui, sans-serif;
+      background: #141624;
+      color: #f8fafc;
+    }
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 1;
+      cursor: grab;
+    }
+    #canvas-container canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+    #control-panel { top: var(--controls-bottom, 4rem); bottom: 4.5rem; touch-action: pan-y; }
+    nav > div { touch-action: pan-x; }
+    :focus-visible { outline: 2px solid #f9a8d4; outline-offset: 3px; }
+    #canvas-container.brush-cursor {
+      cursor: pointer;
+    }
+    #canvas-container:active {
+      cursor: grabbing;
+    }
+
+    /* ガラスモーフィズムUI */
+    .glass-panel {
+      background: rgba(20, 23, 38, 0.72);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.35);
+    }
+    .glass-btn {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .glass-btn:hover {
+      background: rgba(255, 255, 255, 0.16);
+      transform: translateY(-1px);
+    }
+    .glass-btn:active {
+      transform: scale(0.96);
+    }
+    .glass-btn.active {
+      background: linear-gradient(135deg, rgba(244, 114, 182, 0.85), rgba(168, 85, 247, 0.85));
+      border-color: rgba(255, 255, 255, 0.55);
+      color: #ffffff;
+      box-shadow: 0 4px 16px rgba(236, 72, 153, 0.4);
+    }
+
+    /* カスタムスライダー */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.16);
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 17px;
+      height: 17px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #f9a8d4, #c084fc);
+      border: 2px solid #ffffff;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+      cursor: pointer;
+      transition: transform 0.15s ease;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+    }
+
+    /* カスタムスクロールバー */
+    .custom-scroll::-webkit-scrollbar {
+      width: 5px;
+    }
+    .custom-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.2);
+      border-radius: 999px;
+    }
+
+    /* 撫でた時のハート・きらめきエフェクト */
+    .floating-emoji {
+      position: fixed;
+      pointer-events: none;
+      z-index: 25;
+      font-size: 20px;
+      animation: floatUp 1.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    }
+    @keyframes floatUp {
+      0% {
+        opacity: 0;
+        transform: translate(-50%, -20%) scale(0.5);
+      }
+      25% {
+        opacity: 1;
+        transform: translate(-50%, -65%) scale(1.15);
+      }
+      100% {
+        opacity: 0;
+        transform: translate(-50%, -170%) scale(0.85);
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 3Dキャンバス -->
+  <div id="canvas-container" class="brush-cursor"></div>
+
+  <!-- 画面上のハート＆きらめき演出レイヤー -->
+  <div id="fx-layer" class="fixed inset-0 pointer-events-none z-20 overflow-hidden"></div>
+
+  <!-- ローディング画面 -->
+  <div id="loading-screen" class="fixed inset-0 z-50 flex flex-col items-center justify-center bg-slate-950 transition-opacity duration-500">
+    <div class="text-4xl mb-3 animate-bounce">🦄</div>
+    <div class="w-12 h-12 border-4 border-pink-400/30 border-t-pink-400 rounded-full animate-spin mb-3"></div>
+    <p id="loading-status" role="status" class="text-sm font-bold tracking-wider text-pink-200 text-center px-4">モフモフの毛並みを生成中…</p>
+    <a href="../" id="loading-back" class="hidden glass-btn rounded-xl px-4 py-2 mt-4 text-sm">ゲーム集へ戻る</a>
+  </div>
+
+  <!-- トップヘッダー：タイトル・操作モード・サウンド・設定開閉 -->
+  <header id="main-controls" class="fixed top-3 left-3 right-3 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <!-- 左上タイトル＆ステータス -->
+    <div class="glass-panel rounded-2xl px-3.5 py-2 flex items-center gap-2.5 pointer-events-auto">
+      <span class="text-xl">🦄</span>
+      <div>
+        <div class="flex items-center gap-2">
+          <h1 class="text-sm sm:text-base font-extrabold tracking-wide text-white">モフモフ・ユニコーン 3D</h1>
+          <span class="hidden md:inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-pink-500/25 text-pink-200 border border-pink-400/30">40層のファー</span>
+        </div>
+        <p id="hint-text" class="text-[11px] text-pink-200/90">なぞって毛並みを撫でよう！（右ドラッグ/2本指で回転）</p>
+      </div>
+    </div>
+
+    <a href="../" class="glass-panel glass-btn rounded-xl px-3 py-2 text-xs pointer-events-auto">← ゲーム集</a>
+
+    <!-- 右上ツールバー -->
+    <div class="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
+      <!-- 撫でる / カメラ回転 切替 -->
+      <div class="glass-panel rounded-2xl p-1 flex items-center gap-1">
+        <button id="btn-tool-brush" class="glass-btn active rounded-xl px-2.5 py-1.5 text-xs font-bold flex items-center gap-1" title="ユニコーンの毛並みを直接なぞってブラッシング">
+          <span>✋</span>
+          <span>撫でる</span>
+        </button>
+        <button id="btn-tool-orbit" class="glass-btn rounded-xl px-2.5 py-1.5 text-xs font-bold flex items-center gap-1" title="360度カメラを回転・ズーム">
+          <span>🔄</span>
+          <span>回転</span>
+        </button>
+      </div>
+
+      <!-- サウンド ON/OFF -->
+      <button id="btn-sound" class="glass-panel glass-btn rounded-2xl p-2 text-xs font-bold flex items-center gap-1" title="効果音 ON/OFF">
+        <span id="sound-icon">🔇</span>
+      </button>
+
+      <!-- カスタマイズパネル開閉ボタン -->
+      <button id="btn-toggle-panel" aria-label="毛並み・環境" aria-controls="control-panel" aria-expanded="true" class="glass-panel glass-btn active rounded-2xl px-3 py-2 text-xs font-bold flex items-center gap-1.5">
+        <span>🎨</span>
+        <span class="hidden sm:inline">毛並み・環境</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- 右側：折りたたみ式カスタマイズパネル -->
+  <aside id="control-panel" class="fixed right-3 z-30 w-[calc(100vw-24px)] max-w-[330px] glass-panel rounded-3xl p-4 flex flex-col gap-3.5 overflow-y-auto custom-scroll">
+    <!-- パネルヘッダー -->
+    <div class="flex items-center justify-between border-b border-white/10 pb-2">
+      <span class="text-xs font-extrabold tracking-wider text-pink-300">✨ カスタマイズ＆物理設定</span>
+      <button id="btn-close-panel" aria-label="毛並み・環境パネルを閉じる" class="text-slate-300 hover:text-white p-1 rounded-lg bg-white/5">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+      </button>
+    </div>
+
+    <!-- 1. カラーテーマ -->
+    <div>
+      <div class="text-[11px] font-bold text-slate-300 mb-1.5">🌈 カラーテーマ</div>
+      <div class="grid grid-cols-5 gap-1.5" id="color-presets">
+        <button data-theme="snow" class="theme-btn glass-btn active rounded-xl p-1.5 flex flex-col items-center gap-1" title="スノー＆パステルレインボー">
+          <span class="w-6 h-6 rounded-full border-2 border-white shadow" style="background: linear-gradient(135deg, #ffffff 45%, #f9a8d4 75%, #93c5fd 100%);"></span>
+          <span class="text-[9px] font-bold">スノー</span>
+        </button>
+        <button data-theme="galaxy" class="theme-btn glass-btn rounded-xl p-1.5 flex flex-col items-center gap-1" title="ギャラクシーナイト">
+          <span class="w-6 h-6 rounded-full border-2 border-white/70 shadow" style="background: linear-gradient(135deg, #312e81 45%, #c084fc 75%, #38bdf8 100%);"></span>
+          <span class="text-[9px] font-bold">銀河</span>
+        </button>
+        <button data-theme="sakura" class="theme-btn glass-btn rounded-xl p-1.5 flex flex-col items-center gap-1" title="サクラブロッサム">
+          <span class="w-6 h-6 rounded-full border-2 border-white/70 shadow" style="background: linear-gradient(135deg, #fbcfe8 45%, #f472b6 75%, #fef08a 100%);"></span>
+          <span class="text-[9px] font-bold">サクラ</span>
+        </button>
+        <button data-theme="mint" class="theme-btn glass-btn rounded-xl p-1.5 flex flex-col items-center gap-1" title="ミントフェアリー">
+          <span class="w-6 h-6 rounded-full border-2 border-white/70 shadow" style="background: linear-gradient(135deg, #a7f3d0 45%, #34d399 75%, #fde047 100%);"></span>
+          <span class="text-[9px] font-bold">ミント</span>
+        </button>
+        <button data-theme="sunset" class="theme-btn glass-btn rounded-xl p-1.5 flex flex-col items-center gap-1" title="サンセットゴールド">
+          <span class="w-6 h-6 rounded-full border-2 border-white/70 shadow" style="background: linear-gradient(135deg, #fed7aa 45%, #fb7185 75%, #facc15 100%);"></span>
+          <span class="text-[9px] font-bold">夕焼け</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 2. 環境＆スタジオライティング -->
+    <div>
+      <div class="text-[11px] font-bold text-slate-300 mb-1.5">💡 スタジオ照明・背景シーン</div>
+      <div class="grid grid-cols-2 gap-1.5" id="scene-presets">
+        <button data-scene="studio" class="scene-btn glass-btn active rounded-xl px-2.5 py-1.5 text-[11px] font-bold text-left">📸 ソフトスタジオ</button>
+        <button data-scene="forest" class="scene-btn glass-btn rounded-xl px-2.5 py-1.5 text-[11px] font-bold text-left">🌿 魔法の森の朝霧</button>
+        <button data-scene="aurora" class="scene-btn glass-btn rounded-xl px-2.5 py-1.5 text-[11px] font-bold text-left">🌌 オーロラナイト</button>
+        <button data-scene="sunset" class="scene-btn glass-btn rounded-xl px-2.5 py-1.5 text-[11px] font-bold text-left">🌇 夕暮れの雲の上</button>
+      </div>
+    </div>
+
+    <!-- 3. 毛並み＆物理パラメータスライダー -->
+    <div class="space-y-2.5 bg-black/20 rounded-2xl p-3 border border-white/5">
+      <div>
+        <div class="flex justify-between text-[11px] mb-1">
+          <span class="font-bold text-slate-200">毛の長さ (Fur Length)</span>
+          <span id="val-length" class="font-mono text-pink-300">0.13</span>
+        </div>
+        <input id="slider-length" aria-label="毛の長さ" type="range" min="0.04" max="0.24" step="0.005" value="0.13" />
+      </div>
+
+      <div>
+        <div class="flex justify-between text-[11px] mb-1">
+          <span class="font-bold text-slate-200">モフモフ密度 (Fluffiness)</span>
+          <span id="val-density" class="font-mono text-pink-300">1.00</span>
+        </div>
+        <input id="slider-density" aria-label="モフモフ密度" type="range" min="0.45" max="1.45" step="0.05" value="1.00" />
+      </div>
+
+      <div>
+        <div class="flex justify-between text-[11px] mb-1">
+          <span class="font-bold text-slate-200">カール・ウェーブ (Curl)</span>
+          <span id="val-curl" class="font-mono text-pink-300">0.35</span>
+        </div>
+        <input id="slider-curl" aria-label="カール" type="range" min="0.0" max="1.0" step="0.05" value="0.35" />
+      </div>
+
+      <div>
+        <div class="flex justify-between text-[11px] mb-1">
+          <span class="font-bold text-slate-200">ツヤ・虹色光沢 (Sheen)</span>
+          <span id="val-sheen" class="font-mono text-pink-300">0.75</span>
+        </div>
+        <input id="slider-sheen" aria-label="光沢" type="range" min="0.0" max="1.5" step="0.05" value="0.75" />
+      </div>
+
+      <div>
+        <div class="flex justify-between text-[11px] mb-1">
+          <span class="font-bold text-slate-200">風の強さ (Wind Breeze)</span>
+          <span id="val-wind" class="font-mono text-pink-300">0.35</span>
+        </div>
+        <input id="slider-wind" aria-label="風の強さ" type="range" min="0.0" max="1.5" step="0.05" value="0.35" />
+      </div>
+
+      <div>
+        <div class="flex justify-between text-[11px] mb-1">
+          <span class="font-bold text-slate-200">重力・ぷるぷる弾力 (Gravity)</span>
+          <span id="val-gravity" class="font-mono text-pink-300">0.55</span>
+        </div>
+        <input id="slider-gravity" aria-label="重力と弾力" type="range" min="0.0" max="1.2" step="0.05" value="0.55" />
+      </div>
+    </div>
+  </aside>
+
+  <!-- 下部アクションバー：魔法・身震い・ジャンプ・毛並みリセット -->
+  <nav class="fixed bottom-3 left-3 right-3 z-30 flex justify-center pointer-events-none">
+    <div class="glass-panel rounded-2xl p-1.5 flex items-center gap-1.5 sm:gap-2 overflow-x-auto max-w-full pointer-events-auto">
+      <button id="btn-action-magic" class="glass-btn rounded-xl px-3 py-2 text-xs font-extrabold text-amber-200 flex items-center gap-1.5 shrink-0">
+        <span>✨</span>
+        <span>角の魔法</span>
+      </button>
+      <button id="btn-action-shake" class="glass-btn rounded-xl px-3 py-2 text-xs font-extrabold text-sky-200 flex items-center gap-1.5 shrink-0">
+        <span>💦</span>
+        <span>ブルブル身震い</span>
+      </button>
+      <button id="btn-action-jump" class="glass-btn rounded-xl px-3 py-2 text-xs font-extrabold text-pink-200 flex items-center gap-1.5 shrink-0">
+        <span>🦘</span>
+        <span>ぴょん！</span>
+      </button>
+      <button id="btn-action-gust" class="glass-btn rounded-xl px-3 py-2 text-xs font-extrabold text-emerald-200 flex items-center gap-1.5 shrink-0">
+        <span>🌬️</span>
+        <span>そよ風</span>
+      </button>
+      <button id="btn-action-comb-reset" class="glass-btn rounded-xl px-3 py-2 text-xs font-bold text-slate-200 flex items-center gap-1.5 shrink-0" title="撫でて寝かせた毛並みを元に戻す">
+        <span>🧹</span>
+        <span>毛並み整える</span>
+      </button>
+    </div>
+  </nav>
+
+  <script>
+    function showStartupError() {
+      const loadingScreen = document.getElementById('loading-screen');
+      if (!loadingScreen) return;
+      loadingScreen.querySelectorAll(':scope > div').forEach(el => el.classList.add('hidden'));
+      document.getElementById('loading-status').textContent = '3D画面を開始できませんでした。WebGL 2が使えるブラウザーで再読み込みしてください。';
+      document.getElementById('loading-back').classList.remove('hidden');
+    }
+    window.addEventListener('error', event => {
+      if (event.target.id === 'simulation' || event.message) showStartupError();
+    }, true);
+  </script>
+  <script type="module" id="simulation">
+    import * as THREE from 'three';
+    import { OrbitControls } from '../machu-picchu/vendor/OrbitControls.js';
+
+    /**
+     * モフモフ・ユニコーン 3D — GPU Fur Simulation
+     * 40層のマルチシェルGLSLファーシェーダー + リアルタイム毛並みブラッシング + ばね物理演算
+     */
+
+    // ==========================================
+    // 1. Web Audio API シンセサイザー（外部音声不要の優しい効果音）
+    // ==========================================
+    const SoundFX = {
+      ctx: null,
+      enabled: false,
+      lastPurrTime: 0,
+
+      toggle() {
+        if (!this.ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (AudioCtx) this.ctx = new AudioCtx();
+        }
+        if (this.ctx && this.ctx.state === 'suspended') {
+          this.ctx.resume();
+        }
+        this.enabled = !this.enabled;
+        document.getElementById('sound-icon').textContent = this.enabled ? '🔊' : '🔇';
+        if (this.enabled) this.playChime(523.25, 0.25);
+      },
+
+      playChime(baseFreq = 659.25, duration = 0.45) {
+        if (!this.enabled || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        const notes = [baseFreq, baseFreq * 1.25, baseFreq * 1.5, baseFreq * 2];
+        notes.forEach((freq, idx) => {
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now + idx * 0.055);
+          gain.gain.setValueAtTime(0.001, now + idx * 0.055);
+          gain.gain.exponentialRampToValueAtTime(0.06, now + idx * 0.055 + 0.03);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.055 + duration);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now + idx * 0.055);
+          osc.stop(now + idx * 0.055 + duration + 0.02);
+        });
+      },
+
+      playPurr() {
+        if (!this.enabled || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        if (now - this.lastPurrTime < 0.28) return;
+        this.lastPurrTime = now;
+
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(360 + Math.random() * 140, now);
+        osc.frequency.exponentialRampToValueAtTime(520 + Math.random() * 120, now + 0.16);
+        gain.gain.setValueAtTime(0.001, now);
+        gain.gain.linearRampToValueAtTime(0.035, now + 0.04);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.2);
+      },
+
+      playBoing() {
+        if (!this.enabled || !this.ctx) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(220, now);
+        osc.frequency.exponentialRampToValueAtTime(540, now + 0.18);
+        gain.gain.setValueAtTime(0.07, now);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.25);
+      }
+    };
+
+    // ==========================================
+    // 2. Three.js 基本セットアップ
+    // ==========================================
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1b1e32);
+    scene.fog = new THREE.FogExp2(0x1b1e32, 0.035);
+
+    const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(2.4, 1.45, 3.35);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    container.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.07;
+    controls.target.set(0, 0.85, 0.05);
+    controls.minDistance = 1.6;
+    controls.maxDistance = 6.5;
+    controls.maxPolarAngle = Math.PI * 0.56;
+    // デフォルトは「撫でるモード」優先：右ドラッグ・2本指ピンチで回転可能
+    controls.mouseButtons = {
+      LEFT: null,
+      MIDDLE: THREE.MOUSE.DOLLY,
+      RIGHT: THREE.MOUSE.ROTATE
+    };
+    controls.touches = {
+      ONE: null,
+      TWO: THREE.TOUCH.DOLLY_ROTATE
+    };
+
+    // ==========================================
+    // 3. プロシージャル毛穴ノイズ＆ブラッシング変位キャンバス生成
+    // ==========================================
+    // 3-1. 高密度フォリクル（毛根・毛束）テクスチャ
+    function createFurPatternTexture() {
+      const size = 512;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, size, size);
+
+      // 約18,000本の毛根ドット（R: 毛の長さバリエーション, G: ランダム位相, B: 密度マスク）
+      for (let i = 0; i < 18000; i++) {
+        const x = Math.random() * size;
+        const y = Math.random() * size;
+        const radius = 0.7 + Math.random() * 1.45;
+        const lenVal = 140 + Math.floor(Math.random() * 115);
+        const phaseVal = Math.floor(Math.random() * 255);
+        const coreAlpha = 0.75 + Math.random() * 0.25;
+
+        // タイリングシームレス化のため端をラップ描画
+        for (let ox = -1; ox <= 1; ox++) {
+          for (let oy = -1; oy <= 1; oy++) {
+            const wx = x + ox * size;
+            const wy = y + oy * size;
+            if (wx < -4 || wx > size + 4 || wy < -4 || wy > size + 4) continue;
+
+            const grad = ctx.createRadialGradient(wx, wy, 0, wx, wy, radius);
+            grad.addColorStop(0, `rgba(${lenVal}, ${phaseVal}, 255, ${coreAlpha})`);
+            grad.addColorStop(1, `rgba(${lenVal}, ${phaseVal}, 0, 0)`);
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.arc(wx, wy, radius, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      return tex;
+    }
+
+    // 3-2. ユーザーが撫でた方向を記録するダイナミックブラッシングマップ (128x128)
+    // R = X方向毛流れ (128が中立), G = Y方向毛流れ (128が中立), B = 撫でられ平ら度 (0=ふんわり起毛, 255=撫でられて寝ている)
+    const brushCanvas = document.createElement('canvas');
+    brushCanvas.width = 128;
+    brushCanvas.height = 128;
+    const brushCtx = brushCanvas.getContext('2d');
+    brushCtx.fillStyle = 'rgb(128, 128, 0)';
+    brushCtx.fillRect(0, 0, 128, 128);
+
+    const brushMapTexture = new THREE.CanvasTexture(brushCanvas);
+    brushMapTexture.wrapS = THREE.RepeatWrapping;
+    brushMapTexture.wrapT = THREE.RepeatWrapping;
+
+    function paintBrushStroke(uv, dirX, dirY) {
+      if (!uv) return;
+      const cx = uv.x * 128;
+      const cy = (1.0 - uv.y) * 128;
+      const r = 18;
+
+      const rCol = Math.round(THREE.MathUtils.clamp(128 + dirX * 115, 0, 255));
+      const gCol = Math.round(THREE.MathUtils.clamp(128 + dirY * 115, 0, 255));
+
+      for (let ox = -1; ox <= 1; ox++) {
+        for (let oy = -1; oy <= 1; oy++) {
+          const px = cx + ox * 128;
+          const py = cy + oy * 128;
+          if (px < -r || px > 128 + r || py < -r || py > 128 + r) continue;
+
+          const grad = brushCtx.createRadialGradient(px, py, 1, px, py, r);
+          grad.addColorStop(0, `rgba(${rCol}, ${gCol}, 235, 0.55)`);
+          grad.addColorStop(0.6, `rgba(${rCol}, ${gCol}, 180, 0.25)`);
+          grad.addColorStop(1, `rgba(128, 128, 0, 0.0)`);
+          brushCtx.fillStyle = grad;
+          brushCtx.beginPath();
+          brushCtx.arc(px, py, r, 0, Math.PI * 2);
+          brushCtx.fill();
+        }
+      }
+      brushMapTexture.needsUpdate = true;
+    }
+
+    function resetBrushedFur(instant = false) {
+      if (instant) {
+        brushCtx.fillStyle = 'rgb(128, 128, 0)';
+        brushCtx.fillRect(0, 0, 128, 128);
+      } else {
+        // 徐々にふんわり戻るフェード
+        brushCtx.fillStyle = 'rgba(128, 128, 0, 0.14)';
+        brushCtx.fillRect(0, 0, 128, 128);
+      }
+      brushMapTexture.needsUpdate = true;
+    }
+
+    const furPatternTex = createFurPatternTexture();
+
+    // ==========================================
+    // 4. マルチシェル GPU ファー GLSL シェーダー
+    // ==========================================
+    const furSharedUniforms = {
+      uFurMap: { value: furPatternTex },
+      uBrushMap: { value: brushMapTexture },
+      uTime: { value: 0 },
+      uFurLength: { value: 0.13 },
+      uFurDensity: { value: 1.0 },
+      uCurlAmount: { value: 0.35 },
+      uSheenIntensity: { value: 0.75 },
+      uWindStrength: { value: 0.35 },
+      uGravityStrength: { value: 0.55 },
+      uInertiaOffset: { value: new THREE.Vector3(0, 0, 0) },
+      uLightDir: { value: new THREE.Vector3(0.55, 0.85, 0.65).normalize() },
+      uLightColor: { value: new THREE.Color(0xfff8f0) },
+      uAmbientColor: { value: new THREE.Color(0x6d7599) },
+      uRimColor: { value: new THREE.Color(0xf9a8d4) },
+      uGlowBoost: { value: 0.0 }
+    };
+
+    const FUR_VERTEX_SHADER = `
+      uniform float uLayerRatio;
+      uniform float uFurLength;
+      uniform float uCurlAmount;
+      uniform float uWindStrength;
+      uniform float uGravityStrength;
+      uniform float uTime;
+      uniform vec3 uInertiaOffset;
+      uniform sampler2D uBrushMap;
+
+      varying vec2 vUv;
+      varying vec3 vNormalWorld;
+      varying vec3 vWorldPos;
+      varying float vLayer;
+
+      void main() {
+        vUv = uv;
+        vLayer = uLayerRatio;
+
+        vec4 brushData = texture2D(uBrushMap, uv);
+        vec2 brushDir = (brushData.rg - 0.5) * 2.0;
+        float combedFlat = brushData.b;
+
+        // 撫でられた部分は少し毛が寝てコンパクトになる
+        float effectiveLen = uFurLength * mix(1.0, 0.68, combedFlat);
+        float h = uLayerRatio * effectiveLen;
+
+        // 根元から毛先にかけて二次曲線的に曲がる
+        float bendFactor = pow(uLayerRatio, 1.65);
+
+        // 重力（下方向 -Y）
+        vec3 gravityVec = vec3(0.0, -0.38 * uGravityStrength, 0.0);
+
+        // そよ風による波打ち
+        float windWave = sin(uTime * 2.6 + position.x * 3.5 + position.z * 2.8) * 0.5
+                       + cos(uTime * 1.9 + position.y * 4.2) * 0.5;
+        vec3 windVec = vec3(0.32 * uWindStrength * (0.6 + 0.4 * windWave), 0.05 * windWave * uWindStrength, 0.14 * uWindStrength * windWave);
+
+        // カール（螺旋状の毛先のうねり）
+        float curlAngle = uLayerRatio * 6.28318 * 1.5 + position.y * 8.0 + position.x * 6.0;
+        vec3 curlVec = vec3(cos(curlAngle), sin(curlAngle * 0.7) * 0.5, sin(curlAngle)) * (0.045 * uCurlAmount);
+
+        // ブラッシングによる毛流れ変位（接線空間近似）
+        vec3 upRef = abs(normal.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+        vec3 tangent = normalize(cross(upRef, normal));
+        vec3 bitangent = cross(normal, tangent);
+        vec3 brushWorldOffset = (tangent * brushDir.x + bitangent * brushDir.y) * (0.24 * combedFlat);
+
+        // 全体の変位合成
+        vec3 displacement = normal * h
+                          + (gravityVec + windVec + curlVec + uInertiaOffset + brushWorldOffset) * bendFactor;
+
+        vec3 displacedPos = position + displacement;
+        vec4 worldPosition = modelMatrix * vec4(displacedPos, 1.0);
+        vWorldPos = worldPosition.xyz;
+        vNormalWorld = normalize(mat3(modelMatrix) * normal);
+
+        gl_Position = projectionMatrix * viewMatrix * worldPosition;
+      }
+    `;
+
+    const FUR_FRAGMENT_SHADER = `
+      uniform sampler2D uFurMap;
+      uniform float uLayerRatio;
+      uniform float uFurDensity;
+      uniform float uSheenIntensity;
+      uniform float uTime;
+      uniform float uGlowBoost;
+      uniform vec3 uBaseColor;
+      uniform vec3 uTipColor;
+      uniform float uRainbowMode;
+      uniform float uUvScale;
+
+      uniform vec3 uLightDir;
+      uniform vec3 uLightColor;
+      uniform vec3 uAmbientColor;
+      uniform vec3 uRimColor;
+
+      varying vec2 vUv;
+      varying vec3 vNormalWorld;
+      varying vec3 vWorldPos;
+      varying float vLayer;
+
+      // パステルレインボー生成関数
+      vec3 pastelRainbow(float t) {
+        vec3 c = 0.62 + 0.36 * cos(6.28318 * (t + vec3(0.0, 0.33, 0.67)));
+        return c;
+      }
+
+      void main() {
+        vec2 scaledUv = vUv * uUvScale;
+        vec4 furSample = texture2D(uFurMap, scaledUv);
+
+        float strandMaxLen = furSample.r; // 毛ごとの長さ個体差
+        float strandMask = furSample.b * uFurDensity;
+
+        // シェル層が上がるほど毛先に向かって細くなるアルファカットオフ
+        float threshold = vLayer * (1.08 - strandMaxLen * 0.28);
+        if (vLayer > 0.02 && strandMask < threshold) {
+          discard;
+        }
+
+        // ベース色から毛先色へのグラデーション
+        vec3 col = mix(uBaseColor, uTipColor, pow(vLayer, 0.85));
+
+        // たてがみ・しっぽ用の虹色グラデーションブレンド
+        if (uRainbowMode > 0.5) {
+          float wave = vUv.y * 1.4 + vUv.x * 0.4 - uTime * 0.08;
+          vec3 rb = pastelRainbow(wave);
+          col = mix(col, rb, 0.78);
+        }
+
+        // 皮膚の根元ほど暗くなるセルフシャドウ（アンビエントオクルージョン）
+        float ao = mix(0.42, 1.06, pow(vLayer, 0.65));
+
+        // 柔らかい拡散光（Half-Lambertでぬいぐるみのような柔らかさ）
+        vec3 N = normalize(vNormalWorld);
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        vec3 L = normalize(uLightDir);
+
+        float ndotl = dot(N, L) * 0.5 + 0.5;
+        vec3 diffuse = col * (uAmbientColor * 0.85 + uLightColor * ndotl * 0.82) * ao;
+
+        // ヘアシェーディング：異方性ハイライト（天使の輪のツヤ）
+        vec3 H = normalize(L + V);
+        float ndoth = max(dot(N, H), 0.0);
+        float sheen = pow(ndoth, 18.0) * uSheenIntensity * (0.3 + 0.7 * vLayer);
+
+        // 虹色のイリデッセント光沢＆逆光リムライト（毛先の透け感）
+        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.8);
+        vec3 iridescence = pastelRainbow(fresnel * 1.2 + vLayer * 0.5 + uTime * 0.12) * fresnel * uSheenIntensity * 0.42;
+        vec3 rim = uRimColor * fresnel * (0.45 + 0.55 * vLayer);
+
+        vec3 finalColor = diffuse + uLightColor * sheen * 0.45 + iridescence + rim + col * uGlowBoost * vLayer;
+
+        // 毛先のわずかな半透明フェード
+        float alpha = vLayer < 0.03 ? 1.0 : clamp((strandMask - threshold) * 3.5 + 0.45, 0.0, 1.0);
+
+        gl_FragColor = vec4(finalColor, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `;
+
+    // ==========================================
+    // 5. スカルプトされた可愛い3Dユニコーン構築
+    // ==========================================
+    const SHELL_COUNT = 40; // 40層のGPUファーシェル
+    const furMaterialPool = [];
+    const interactiveMeshes = []; // レイキャスト（撫でる・つつく）対象
+
+    const unicornRoot = new THREE.Group();
+    scene.add(unicornRoot);
+
+    const bodyPivot = new THREE.Group();
+    bodyPivot.position.set(0, 0.78, 0);
+    unicornRoot.add(bodyPivot);
+
+    const headPivot = new THREE.Group();
+    headPivot.position.set(0, 0.52, 0.48);
+    bodyPivot.add(headPivot);
+
+    // ファーメッシュ生成ヘルパー（ジオメトリに40層のシェルマテリアルを適用）
+    function createFurryPart(geometry, options = {}) {
+      const {
+        baseColor = 0xf4f1fa,
+        tipColor = 0xffffff,
+        rainbow = false,
+        uvScale = 5.0,
+        lengthScale = 1.0,
+        interactive = true
+      } = options;
+
+      const partGroup = new THREE.Group();
+
+      // レイキャスト用の透明判定メッシュ（外側の毛並みサイズも含めて撫でやすく）
+      if (interactive) {
+        const hitMesh = new THREE.Mesh(
+          geometry,
+          new THREE.MeshBasicMaterial({ visible: false })
+        );
+        hitMesh.scale.setScalar(1.08);
+        partGroup.add(hitMesh);
+        interactiveMeshes.push(hitMesh);
+      }
+
+      for (let i = 0; i < SHELL_COUNT; i++) {
+        const layerRatio = i / (SHELL_COUNT - 1);
+        const mat = new THREE.ShaderMaterial({
+          vertexShader: FUR_VERTEX_SHADER,
+          fragmentShader: FUR_FRAGMENT_SHADER,
+          uniforms: {
+            ...furSharedUniforms,
+            uLayerRatio: { value: layerRatio },
+            uBaseColor: { value: new THREE.Color(baseColor) },
+            uTipColor: { value: new THREE.Color(tipColor) },
+            uRainbowMode: { value: rainbow ? 1.0 : 0.0 },
+            uUvScale: { value: uvScale },
+            uFurLength: {
+              get value() { return furSharedUniforms.uFurLength.value * lengthScale; }
+            }
+          },
+          transparent: i > 0,
+          depthWrite: i === 0,
+          side: THREE.FrontSide
+        });
+
+        furMaterialPool.push({ mat, isMane: rainbow, lengthScale });
+
+        const shellMesh = new THREE.Mesh(geometry, mat);
+        shellMesh.renderOrder = i;
+        if (i === 0) {
+          shellMesh.castShadow = true;
+          shellMesh.receiveShadow = true;
+        }
+        partGroup.add(shellMesh);
+      }
+
+      return partGroup;
+    }
+
+    // 5-1. ふっくら丸みのある胴体（Torso）
+    const torsoGeo = new THREE.SphereGeometry(0.46, 40, 32);
+    torsoGeo.scale(0.92, 0.96, 1.38);
+    const torsoFur = createFurryPart(torsoGeo, { uvScale: 6.5, lengthScale: 1.05 });
+    bodyPivot.add(torsoFur);
+
+    // 5-2. 4本の可愛い脚＆パステル蹄（Hooves）
+    const legSpecs = [
+      { x: -0.22, z:  0.34, rotX: -0.05 }, // 左前脚
+      { x:  0.22, z:  0.34, rotX: -0.05 }, // 右前脚
+      { x: -0.23, z: -0.34, rotX:  0.06 }, // 左後脚
+      { x:  0.23, z: -0.34, rotX:  0.06 }  // 右後脚
+    ];
+    const legPivots = [];
+    const hoofMaterial = new THREE.MeshStandardMaterial({
+      color: 0xf9a8d4,
+      roughness: 0.25,
+      metalness: 0.35
+    });
+
+    legSpecs.forEach(spec => {
+      const legGroup = new THREE.Group();
+      legGroup.position.set(spec.x, -0.22, spec.z);
+      legGroup.rotation.x = spec.rotX;
+
+      const legGeo = new THREE.CylinderGeometry(0.115, 0.13, 0.52, 24, 8);
+      const legFur = createFurryPart(legGeo, { uvScale: 3.5, lengthScale: 0.85 });
+      legFur.position.y = -0.22;
+      legGroup.add(legFur);
+
+      // パールピンクの丸い蹄
+      const hoofGeo = new THREE.CylinderGeometry(0.125, 0.145, 0.11, 24);
+      const hoof = new THREE.Mesh(hoofGeo, hoofMaterial);
+      hoof.position.y = -0.50;
+      hoof.castShadow = true;
+      legGroup.add(hoof);
+
+      bodyPivot.add(legGroup);
+      legPivots.push(legGroup);
+    });
+
+    // 5-3. 首（Neck）
+    const neckGeo = new THREE.CylinderGeometry(0.24, 0.32, 0.58, 28, 10);
+    const neckFur = createFurryPart(neckGeo, { uvScale: 4.5, lengthScale: 0.95 });
+    neckFur.position.set(0, 0.28, 0.42);
+    neckFur.rotation.x = 0.38;
+    bodyPivot.add(neckFur);
+
+    // 5-4. 愛らしい丸顔・マズル（Head & Snout）
+    const headGeo = new THREE.SphereGeometry(0.34, 36, 28);
+    headGeo.scale(0.96, 0.95, 1.08);
+    const headFur = createFurryPart(headGeo, { uvScale: 4.8, lengthScale: 0.82 });
+    headPivot.add(headFur);
+
+    // ぷっくりした鼻先（マズル）
+    const snoutGeo = new THREE.SphereGeometry(0.20, 28, 22);
+    snoutGeo.scale(1.05, 0.86, 1.05);
+    const snoutFur = createFurryPart(snoutGeo, {
+      baseColor: 0xffe4ef,
+      tipColor: 0xfff5f9,
+      uvScale: 3.2,
+      lengthScale: 0.42
+    });
+    snoutFur.position.set(0, -0.07, 0.28);
+    headPivot.add(snoutFur);
+
+    // 小さな鼻の穴
+    const nostrilMat = new THREE.MeshStandardMaterial({ color: 0xd9779b, roughness: 0.5 });
+    [-0.065, 0.065].forEach(nx => {
+      const n = new THREE.Mesh(new THREE.SphereGeometry(0.018, 12, 12), nostrilMat);
+      n.position.set(nx, -0.04, 0.475);
+      headPivot.add(n);
+    });
+
+    // 5-5. 感情表現豊かな大きな瞳＆嬉しい時のニッコリ目（^ ^）＆ほっぺチーク
+    const eyeGroups = [];
+    const happyEyeMeshes = [];
+    const blushMeshes = [];
+
+    [-1, 1].forEach(side => {
+      const eyeHolder = new THREE.Group();
+      eyeHolder.position.set(side * 0.21, 0.04, 0.24);
+      eyeHolder.rotation.y = side * 0.42;
+
+      // 白目＋黒目＋星型ハイライト
+      const eyeball = new THREE.Mesh(
+        new THREE.SphereGeometry(0.078, 24, 24),
+        new THREE.MeshStandardMaterial({ color: 0x161224, roughness: 0.08, metalness: 0.1 })
+      );
+      eyeball.scale.set(0.95, 1.12, 0.65);
+
+      // 虹彩グラデーションリング
+      const iris = new THREE.Mesh(
+        new THREE.SphereGeometry(0.064, 20, 20),
+        new THREE.MeshStandardMaterial({ color: 0x7c3aed, emissive: 0x3b0764, roughness: 0.15 })
+      );
+      iris.position.set(0, -0.008, 0.022);
+      iris.scale.set(0.95, 1.08, 0.55);
+
+      // キラキラキャッチライト（大小2つ）
+      const catch1 = new THREE.Mesh(
+        new THREE.SphereGeometry(0.022, 12, 12),
+        new THREE.MeshBasicMaterial({ color: 0xffffff })
+      );
+      catch1.position.set(-0.022 * side, 0.026, 0.048);
+
+      const catch2 = new THREE.Mesh(
+        new THREE.SphereGeometry(0.011, 10, 10),
+        new THREE.MeshBasicMaterial({ color: 0xffffff })
+      );
+      catch2.position.set(0.02 * side, -0.02, 0.048);
+
+      eyeHolder.add(eyeball, iris, catch1, catch2);
+      headPivot.add(eyeHolder);
+      eyeGroups.push(eyeHolder);
+
+      // 撫でられて嬉しい時のアーチ目（^ ^）
+      const arcCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-0.055, -0.015, 0.045),
+        new THREE.Vector3(0, 0.032, 0.052),
+        new THREE.Vector3(0.055, -0.015, 0.045)
+      ]);
+      const happyGeo = new THREE.TubeGeometry(arcCurve, 16, 0.011, 8, false);
+      const happyMat = new THREE.MeshBasicMaterial({ color: 0x2d1b36 });
+      const happyEye = new THREE.Mesh(happyGeo, happyMat);
+      happyEye.position.copy(eyeHolder.position);
+      happyEye.rotation.copy(eyeHolder.rotation);
+      happyEye.visible = false;
+      headPivot.add(happyEye);
+      happyEyeMeshes.push(happyEye);
+
+      // ぽわっと赤らむほっぺチーク
+      const blushGeo = new THREE.SphereGeometry(0.055, 16, 16);
+      blushGeo.scale(1.25, 0.72, 0.35);
+      const blushMat = new THREE.MeshBasicMaterial({
+        color: 0xff6b9d,
+        transparent: true,
+        opacity: 0.35
+      });
+      const blush = new THREE.Mesh(blushGeo, blushMat);
+      blush.position.set(side * 0.23, -0.055, 0.25);
+      blush.rotation.y = side * 0.55;
+      headPivot.add(blush);
+      blushMeshes.push(blush);
+    });
+
+    // 5-6. ピクピク動くふわふわのお耳（Ears）
+    const earPivots = [];
+    [-1, 1].forEach(side => {
+      const earPivot = new THREE.Group();
+      earPivot.position.set(side * 0.18, 0.28, -0.02);
+      earPivot.rotation.set(-0.15, side * 0.2, -side * 0.32);
+
+      const earGeo = new THREE.ConeGeometry(0.095, 0.28, 20, 6);
+      earGeo.scale(0.85, 1.0, 0.55);
+      const earFur = createFurryPart(earGeo, { uvScale: 2.8, lengthScale: 0.65 });
+      earFur.position.y = 0.12;
+      earPivot.add(earFur);
+
+      headPivot.add(earPivot);
+      earPivots.push(earPivot);
+    });
+
+    // 5-7. 螺旋状に輝く魔法のユニコーンホーン（Spiral Horn）
+    const hornGroup = new THREE.Group();
+    hornGroup.position.set(0, 0.31, 0.19);
+    hornGroup.rotation.x = 0.42;
+
+    const hornGeo = new THREE.ConeGeometry(0.068, 0.46, 32, 24);
+    // 頂点をねじって螺旋溝を彫刻
+    const hPos = hornGeo.attributes.position;
+    for (let i = 0; i < hPos.count; i++) {
+      const vx = hPos.getX(i);
+      const vy = hPos.getY(i);
+      const vz = hPos.getZ(i);
+      const angle = Math.atan2(vz, vx);
+      const hNorm = (vy + 0.23) / 0.46;
+      const spiral = Math.sin(angle * 3.0 + hNorm * 18.0) * 0.008 * (1.0 - hNorm * 0.7);
+      const r = Math.hypot(vx, vz);
+      if (r > 0.001) {
+        hPos.setX(i, vx + (vx / r) * spiral);
+        hPos.setZ(i, vz + (vz / r) * spiral);
+      }
+    }
+    hornGeo.computeVertexNormals();
+
+    const hornMaterial = new THREE.MeshStandardMaterial({
+      color: 0xffe885,
+      emissive: 0xffa834,
+      emissiveIntensity: 0.35,
+      roughness: 0.18,
+      metalness: 0.78
+    });
+    const hornMesh = new THREE.Mesh(hornGeo, hornMaterial);
+    hornMesh.position.y = 0.21;
+    hornMesh.castShadow = true;
+    hornGroup.add(hornMesh);
+
+    // 角の根元のオーラリング
+    const hornLight = new THREE.PointLight(0xffd166, 0.6, 2.5);
+    hornLight.position.set(0, 0.25, 0);
+    hornGroup.add(hornLight);
+
+    headPivot.add(hornGroup);
+
+    // 5-8. ふわふわのたてがみ（Mane）＆ボリューム満点のしっぽ（Tail）
+    const maneGroup = new THREE.Group();
+    const maneTufts = [
+      { pos: [0, 0.33, 0.08], scale: [0.16, 0.16, 0.22], rot: [0.2, 0, 0] },     // 前髪ふさふさ
+      { pos: [0, 0.31, -0.10], scale: [0.18, 0.22, 0.24], rot: [-0.3, 0, 0] },   // 頭頂
+      { pos: [0, 0.14, -0.24], scale: [0.19, 0.26, 0.24], rot: [-0.5, 0, 0] },   // 首筋上
+      { pos: [0, -0.08, -0.32], scale: [0.20, 0.28, 0.24], rot: [-0.6, 0, 0] }   // 首筋下
+    ];
+    maneTufts.forEach(t => {
+      const g = new THREE.SphereGeometry(1, 24, 20);
+      g.scale(t.scale[0], t.scale[1], t.scale[2]);
+      const fur = createFurryPart(g, {
+        baseColor: 0xf472b6,
+        tipColor: 0x93c5fd,
+        rainbow: true,
+        uvScale: 4.2,
+        lengthScale: 1.45
+      });
+      fur.position.set(...t.pos);
+      fur.rotation.set(...t.rot);
+      maneGroup.add(fur);
+    });
+    headPivot.add(maneGroup);
+
+    // 揺れるボリュームしっぽ
+    const tailPivot = new THREE.Group();
+    tailPivot.position.set(0, 0.12, -0.58);
+    bodyPivot.add(tailPivot);
+
+    const tailTufts = [
+      { pos: [0, 0.02, -0.12], scale: [0.16, 0.18, 0.24], rot: [-0.3, 0, 0] },
+      { pos: [0, -0.14, -0.26], scale: [0.21, 0.26, 0.28], rot: [-0.65, 0, 0] },
+      { pos: [0, -0.34, -0.32], scale: [0.18, 0.28, 0.22], rot: [-0.95, 0, 0] }
+    ];
+    tailTufts.forEach(t => {
+      const g = new THREE.SphereGeometry(1, 26, 22);
+      g.scale(t.scale[0], t.scale[1], t.scale[2]);
+      const fur = createFurryPart(g, {
+        baseColor: 0xc084fc,
+        tipColor: 0xf9a8d4,
+        rainbow: true,
+        uvScale: 4.5,
+        lengthScale: 1.55
+      });
+      fur.position.set(...t.pos);
+      fur.rotation.set(...t.rot);
+      tailPivot.add(fur);
+    });
+
+    // ==========================================
+    // 6. スタジオ床＆照明＆魔法のパーティクル空間
+    // ==========================================
+    const floorGeo = new THREE.CircleGeometry(14, 64);
+    floorGeo.rotateX(-Math.PI / 2);
+    const floorMat = new THREE.MeshStandardMaterial({
+      color: 0x22263d,
+      roughness: 0.72,
+      metalness: 0.08
+    });
+    const floorMesh = new THREE.Mesh(floorGeo, floorMat);
+    floorMesh.receiveShadow = true;
+    scene.add(floorMesh);
+
+    // ライティング設定
+    const keyLight = new THREE.DirectionalLight(0xfff8f0, 1.35);
+    keyLight.position.set(3.2, 5.2, 3.8);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.width = 1024;
+    keyLight.shadow.mapSize.height = 1024;
+    keyLight.shadow.camera.near = 0.5;
+    keyLight.shadow.camera.far = 16;
+    const sc = 2.5;
+    keyLight.shadow.camera.left = -sc;
+    keyLight.shadow.camera.right = sc;
+    keyLight.shadow.camera.top = sc;
+    keyLight.shadow.camera.bottom = -sc;
+    keyLight.shadow.bias = -0.0005;
+    scene.add(keyLight);
+
+    const fillLight = new THREE.HemisphereLight(0xd8b4fe, 0x312e81, 0.75);
+    scene.add(fillLight);
+
+    const backRimLight = new THREE.PointLight(0xf472b6, 1.2, 10);
+    backRimLight.position.set(-2.4, 2.3, -2.6);
+    scene.add(backRimLight);
+
+    // 浮遊する魔法の光の粒（Ambient Sparkles）
+    const sparkleCount = 160;
+    const sparkleGeo = new THREE.BufferGeometry();
+    const sparklePos = new Float32Array(sparkleCount * 3);
+    const sparkleSpeeds = [];
+    for (let i = 0; i < sparkleCount; i++) {
+      sparklePos[i * 3] = (Math.random() - 0.5) * 9;
+      sparklePos[i * 3 + 1] = 0.1 + Math.random() * 4.2;
+      sparklePos[i * 3 + 2] = (Math.random() - 0.5) * 9;
+      sparkleSpeeds.push(0.2 + Math.random() * 0.5);
+    }
+    sparkleGeo.setAttribute('position', new THREE.BufferAttribute(sparklePos, 3));
+    const sparkleMat = new THREE.PointsMaterial({
+      color: 0xfde047,
+      size: 0.045,
+      transparent: true,
+      opacity: 0.75,
+      blending: THREE.AdditiveBlending
+    });
+    const ambientSparkles = new THREE.Points(sparkleGeo, sparkleMat);
+    scene.add(ambientSparkles);
+
+    // 魔法発動時のバーストパーティクルプール
+    const burstParticles = [];
+    const burstGroup = new THREE.Group();
+    scene.add(burstGroup);
+
+    function spawnMagicBurst(origin, count = 32) {
+      const colors = [0xfef08a, 0xf9a8d4, 0xc084fc, 0x7dd3fc, 0x6ee7b7];
+      for (let i = 0; i < count; i++) {
+        const mesh = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.032, 0),
+          new THREE.MeshBasicMaterial({
+            color: colors[i % colors.length],
+            transparent: true,
+            opacity: 1.0
+          })
+        );
+        mesh.position.copy(origin);
+        const angle = (i / count) * Math.PI * 2 + Math.random() * 0.4;
+        const speed = 1.2 + Math.random() * 2.2;
+        const vy = 0.5 + Math.random() * 2.0;
+        burstGroup.add(mesh);
+        burstParticles.push({
+          mesh,
+          vel: new THREE.Vector3(Math.cos(angle) * speed, vy, Math.sin(angle) * speed),
+          life: 1.0
+        });
+      }
+    }
+
+    // ==========================================
+    // 7. インタラクション（撫でる・回転・つつく・ばね物理）
+    // ==========================================
+    const raycaster = new THREE.Raycaster();
+    const pointerNDC = new THREE.Vector2();
+    const targetLookNDC = new THREE.Vector2(0, 0);
+
+    let interactionMode = 'brush'; // 'brush' | 'orbit'
+    let brushPointer = null;
+    const activePointers = new Set();
+    let pointerDownPos = { x: 0, y: 0 };
+    let lastPointerPos = { x: 0, y: 0 };
+    let lastHeartSpawn = 0;
+
+    // 物理＆リアクションステート
+    const simState = {
+      happiness: 0.0,        // 0〜1（撫でられると上昇してニッコリ目）
+      magicTimer: 0.0,       // 角の魔法演出タイマー
+      shakeTimer: 0.0,       // ブルブル身震いタイマー
+      gustTimer: 0.0,        // そよ風ブーストタイマー
+      jumpVel: 0.0,
+      jumpY: 0.0,
+      prevBodyPos: new THREE.Vector3(0, 0.78, 0),
+      inertiaVel: new THREE.Vector3(0, 0, 0)
+    };
+
+    function spawnFloatingEmoji(clientX, clientY, emoji) {
+      const now = performance.now();
+      if (now - lastHeartSpawn < 180) return;
+      lastHeartSpawn = now;
+
+      const el = document.createElement('div');
+      el.className = 'floating-emoji';
+      el.textContent = emoji;
+      el.style.left = `${clientX + (Math.random() - 0.5) * 26}px`;
+      el.style.top = `${clientY - 10}px`;
+      document.getElementById('fx-layer').appendChild(el);
+      setTimeout(() => el.remove(), 1150);
+    }
+
+    function updatePointerNDC(clientX, clientY) {
+      pointerNDC.x = (clientX / window.innerWidth) * 2 - 1;
+      pointerNDC.y = -(clientY / window.innerHeight) * 2 + 1;
+      targetLookNDC.copy(pointerNDC);
+    }
+
+    function performBrushAt(clientX, clientY, dx, dy) {
+      updatePointerNDC(clientX, clientY);
+      raycaster.setFromCamera(pointerNDC, camera);
+      const hits = raycaster.intersectObjects(interactiveMeshes, false);
+
+      if (hits.length > 0) {
+        const hit = hits[0];
+        const len = Math.hypot(dx, dy);
+        if (len > 0.5) {
+          paintBrushStroke(hit.uv, dx / len, -dy / len);
+          // 撫でた方向に少し毛並み慣性も揺らす
+          simState.inertiaVel.x += (dx * 0.0018);
+          simState.inertiaVel.y -= (dy * 0.0018);
+        }
+        simState.happiness = Math.min(1.0, simState.happiness + 0.09);
+        SoundFX.playPurr();
+        spawnFloatingEmoji(clientX, clientY, Math.random() > 0.35 ? '💖' : '✨');
+        return true;
+      }
+      return false;
+    }
+
+    function triggerJumpPoke(clientX, clientY) {
+      updatePointerNDC(clientX, clientY);
+      raycaster.setFromCamera(pointerNDC, camera);
+      const hits = raycaster.intersectObjects(interactiveMeshes, false);
+      if (hits.length > 0) {
+        if (simState.jumpY <= 0.02) {
+          simState.jumpVel = 3.2;
+          simState.happiness = Math.min(1.0, simState.happiness + 0.45);
+          SoundFX.playBoing();
+          spawnFloatingEmoji(clientX, clientY, '🌟');
+          const hornWorld = new THREE.Vector3();
+          hornMesh.getWorldPosition(hornWorld);
+          spawnMagicBurst(hornWorld, 16);
+        }
+      }
+    }
+
+    renderer.domElement.addEventListener('pointerdown', event => {
+      activePointers.add(event.pointerId);
+      if (activePointers.size > 1) {
+        brushPointer = null;
+        return;
+      }
+      if (interactionMode !== 'brush' || event.button !== 0) return;
+      brushPointer = event.pointerId;
+      pointerDownPos = { x: event.clientX, y: event.clientY };
+      lastPointerPos = pointerDownPos;
+      performBrushAt(event.clientX, event.clientY, 0, 0);
+    });
+
+    window.addEventListener('pointermove', event => {
+      updatePointerNDC(event.clientX, event.clientY);
+      if (event.pointerId !== brushPointer) return;
+      const dx = event.clientX - lastPointerPos.x;
+      const dy = event.clientY - lastPointerPos.y;
+      lastPointerPos = { x: event.clientX, y: event.clientY };
+      performBrushAt(event.clientX, event.clientY, dx, dy);
+    });
+
+    function releasePointer(event) {
+      activePointers.delete(event.pointerId);
+      if (event.pointerId !== brushPointer) return;
+      brushPointer = null;
+      const travel = Math.hypot(event.clientX - pointerDownPos.x, event.clientY - pointerDownPos.y);
+      if (event.type === 'pointerup' && travel < 8) triggerJumpPoke(event.clientX, event.clientY);
+    }
+    window.addEventListener('pointerup', releasePointer);
+    window.addEventListener('pointercancel', releasePointer);
+    window.addEventListener('blur', () => {
+      brushPointer = null;
+      activePointers.clear();
+    });
+
+    // ==========================================
+    // 8. カラーテーマ・環境プリセット・UIコントロール
+    // ==========================================
+    const COLOR_THEMES = {
+      snow: {
+        bodyBase: 0xe6e1f2, bodyTip: 0xffffff,
+        maneBase: 0xf472b6, maneTip: 0x93c5fd, rainbow: true,
+        hoof: 0xf9a8d4, horn: 0xffe885, hornEmissive: 0xffa834
+      },
+      galaxy: {
+        bodyBase: 0x262159, bodyTip: 0x6d5ce8,
+        maneBase: 0x38bdf8, maneTip: 0xe879f9, rainbow: false,
+        hoof: 0x818cf8, horn: 0x7dd3fc, hornEmissive: 0x38bdf8
+      },
+      sakura: {
+        bodyBase: 0xf4b8d4, bodyTip: 0xfff0f6,
+        maneBase: 0xfb7185, maneTip: 0xfef08a, rainbow: false,
+        hoof: 0xf43f5e, horn: 0xfde047, hornEmissive: 0xf472b6
+      },
+      mint: {
+        bodyBase: 0x86efac, bodyTip: 0xecfdf5,
+        maneBase: 0x2dd4bf, maneTip: 0xfef08a, rainbow: false,
+        hoof: 0x34d399, horn: 0xfef08a, hornEmissive: 0x10b981
+      },
+      sunset: {
+        bodyBase: 0xfdba74, bodyTip: 0xfff7ed,
+        maneBase: 0xf43f5e, maneTip: 0xfacc15, rainbow: false,
+        hoof: 0xfb7185, horn: 0xfef08a, hornEmissive: 0xf97316
+      }
+    };
+
+    function applyColorTheme(key) {
+      const t = COLOR_THEMES[key];
+      if (!t) return;
+      furMaterialPool.forEach(item => {
+        if (item.isMane) {
+          item.mat.uniforms.uBaseColor.value.setHex(t.maneBase);
+          item.mat.uniforms.uTipColor.value.setHex(t.maneTip);
+          item.mat.uniforms.uRainbowMode.value = t.rainbow ? 1.0 : 0.0;
+        } else {
+          item.mat.uniforms.uBaseColor.value.setHex(t.bodyBase);
+          item.mat.uniforms.uTipColor.value.setHex(t.bodyTip);
+        }
+      });
+      hoofMaterial.color.setHex(t.hoof);
+      hornMaterial.color.setHex(t.horn);
+      hornMaterial.emissive.setHex(t.hornEmissive);
+    }
+
+    const SCENE_THEMES = {
+      studio: {
+        bg: 0x1b1e32, floor: 0x232740,
+        lightCol: 0xfff8f0, ambientCol: 0x6d7599, rimCol: 0xf9a8d4,
+        sparkleCol: 0xfde047, glow: 0.0
+      },
+      forest: {
+        bg: 0x132a24, floor: 0x1a382e,
+        lightCol: 0xecfccb, ambientCol: 0x4d7c6f, rimCol: 0x6ee7b7,
+        sparkleCol: 0xa7f3d0, glow: 0.04
+      },
+      aurora: {
+        bg: 0x090d1e, floor: 0x101733,
+        lightCol: 0xc4b5fd, ambientCol: 0x3b3578, rimCol: 0x38bdf8,
+        sparkleCol: 0x67e8f9, glow: 0.14
+      },
+      sunset: {
+        bg: 0x361c2e, floor: 0x472338,
+        lightCol: 0xffedd5, ambientCol: 0x8c4a66, rimCol: 0xfdba74,
+        sparkleCol: 0xfde047, glow: 0.05
+      }
+    };
+
+    function applySceneTheme(key) {
+      const s = SCENE_THEMES[key];
+      if (!s) return;
+      scene.background.setHex(s.bg);
+      scene.fog.color.setHex(s.bg);
+      floorMat.color.setHex(s.floor);
+      keyLight.color.setHex(s.lightCol);
+      furSharedUniforms.uLightColor.value.setHex(s.lightCol);
+      furSharedUniforms.uAmbientColor.value.setHex(s.ambientCol);
+      furSharedUniforms.uRimColor.value.setHex(s.rimCol);
+      furSharedUniforms.uGlowBoost.value = s.glow;
+      sparkleMat.color.setHex(s.sparkleCol);
+    }
+
+    // モード切替（撫でる / 回転）
+    const btnBrush = document.getElementById('btn-tool-brush');
+    const btnOrbit = document.getElementById('btn-tool-orbit');
+    const hintText = document.getElementById('hint-text');
+
+    function setInteractionMode(mode) {
+      interactionMode = mode;
+      brushPointer = null;
+      if (mode === 'brush') {
+        btnBrush.classList.add('active');
+        btnOrbit.classList.remove('active');
+        container.classList.add('brush-cursor');
+        controls.mouseButtons.LEFT = null;
+        controls.touches.ONE = null;
+        hintText.textContent = 'なぞって毛並みを撫でよう！（右ドラッグ/2本指で回転）';
+      } else {
+        btnOrbit.classList.add('active');
+        btnBrush.classList.remove('active');
+        container.classList.remove('brush-cursor');
+        controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
+        controls.touches.ONE = THREE.TOUCH.ROTATE;
+        hintText.textContent = 'ドラッグ・ピンチで360度自由に観察できます！';
+      }
+    }
+
+    btnBrush.addEventListener('click', () => setInteractionMode('brush'));
+    btnOrbit.addEventListener('click', () => setInteractionMode('orbit'));
+    document.getElementById('btn-sound').addEventListener('click', () => SoundFX.toggle());
+
+    // パネル開閉
+    const panel = document.getElementById('control-panel');
+    const btnTogglePanel = document.getElementById('btn-toggle-panel');
+    function setPanelOpen(open) {
+      panel.classList.toggle('hidden', !open);
+      btnTogglePanel.classList.toggle('active', open);
+      btnTogglePanel.setAttribute('aria-expanded', String(open));
+    }
+    btnTogglePanel.addEventListener('click', () => setPanelOpen(panel.classList.contains('hidden')));
+    document.getElementById('btn-close-panel').addEventListener('click', () => setPanelOpen(false));
+    if (window.matchMedia('(max-width: 760px)').matches) setPanelOpen(false);
+
+    // テーマボタン連携
+    document.querySelectorAll('.theme-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.theme-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        applyColorTheme(btn.dataset.theme);
+        SoundFX.playChime(587.33, 0.3);
+      });
+    });
+
+    document.querySelectorAll('.scene-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.scene-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        applySceneTheme(btn.dataset.scene);
+        SoundFX.playChime(523.25, 0.3);
+      });
+    });
+
+    // スライダー連携
+    function bindSlider(sliderId, valId, uniformKey) {
+      const slider = document.getElementById(sliderId);
+      const label = document.getElementById(valId);
+      slider.addEventListener('input', () => {
+        const v = parseFloat(slider.value);
+        label.textContent = v.toFixed(2);
+        furSharedUniforms[uniformKey].value = v;
+      });
+    }
+    bindSlider('slider-length', 'val-length', 'uFurLength');
+    bindSlider('slider-density', 'val-density', 'uFurDensity');
+    bindSlider('slider-curl', 'val-curl', 'uCurlAmount');
+    bindSlider('slider-sheen', 'val-sheen', 'uSheenIntensity');
+    bindSlider('slider-wind', 'val-wind', 'uWindStrength');
+    bindSlider('slider-gravity', 'val-gravity', 'uGravityStrength');
+
+    // 下部アクションボタン連携
+    document.getElementById('btn-action-magic').addEventListener('click', () => {
+      simState.magicTimer = 1.6;
+      simState.happiness = 1.0;
+      SoundFX.playChime(659.25, 0.55);
+      const hornWorld = new THREE.Vector3();
+      hornMesh.getWorldPosition(hornWorld);
+      spawnMagicBurst(hornWorld, 42);
+    });
+
+    document.getElementById('btn-action-shake').addEventListener('click', () => {
+      simState.shakeTimer = 1.1;
+      resetBrushedFur(true); // ブルブルで毛並みがふわっと元に戻る！
+      SoundFX.playBoing();
+    });
+
+    document.getElementById('btn-action-jump').addEventListener('click', () => {
+      if (simState.jumpY <= 0.02) {
+        simState.jumpVel = 3.5;
+        simState.happiness = 0.85;
+        SoundFX.playBoing();
+      }
+    });
+
+    document.getElementById('btn-action-gust').addEventListener('click', () => {
+      simState.gustTimer = 2.2;
+      SoundFX.playChime(440, 0.4);
+    });
+
+    document.getElementById('btn-action-comb-reset').addEventListener('click', () => {
+      resetBrushedFur(true);
+      simState.shakeTimer = 0.35;
+      SoundFX.playChime(783.99, 0.25);
+    });
+
+    // ウィンドウリサイズ対応
+    function resizeScene() {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.zoom = Math.min(1, camera.aspect / 0.72);
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+    window.addEventListener('resize', resizeScene);
+    resizeScene();
+
+    const mainControls = document.getElementById('main-controls');
+    const updatePanelPosition = () => {
+      document.body.style.setProperty('--controls-bottom', `${Math.ceil(mainControls.getBoundingClientRect().bottom) + 8}px`);
+    };
+    new ResizeObserver(updatePanelPosition).observe(mainControls);
+    updatePanelPosition();
+
+    // ==========================================
+    // 9. メインアニメーション＆毛並み物理演算ループ
+    // ==========================================
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const elapsed = clock.elapsedTime;
+
+      furSharedUniforms.uTime.value = elapsed;
+
+      // 1. ジャンプの重力・ばね物理
+      if (simState.jumpY > 0 || simState.jumpVel !== 0) {
+        simState.jumpY += simState.jumpVel * dt;
+        simState.jumpVel -= 9.8 * dt;
+        if (simState.jumpY <= 0) {
+          simState.jumpY = 0;
+          simState.jumpVel = 0;
+          // 着地時のプルンとした毛並み慣性インパクト
+          simState.inertiaVel.y -= 0.16;
+        }
+      }
+
+      // 2. ブルブル身震いアニメーション
+      let shakeRoll = 0;
+      if (simState.shakeTimer > 0) {
+        simState.shakeTimer = Math.max(0, simState.shakeTimer - dt);
+        const env = Math.sin((simState.shakeTimer / 1.1) * Math.PI);
+        shakeRoll = Math.sin(elapsed * 42.0) * 0.24 * env;
+        simState.inertiaVel.x += Math.cos(elapsed * 42.0) * 0.06 * env;
+      }
+
+      // 3. そよ風ブースト一時加算
+      const baseWind = document.getElementById('slider-wind').valueAsNumber;
+      if (simState.gustTimer > 0) {
+        simState.gustTimer = Math.max(0, simState.gustTimer - dt);
+        const gustEnv = Math.sin((simState.gustTimer / 2.2) * Math.PI);
+        furSharedUniforms.uWindStrength.value = baseWind + gustEnv * 1.65;
+      } else {
+        furSharedUniforms.uWindStrength.value = baseWind;
+      }
+
+      // 4. 呼吸・待機モーションと胴体姿勢更新
+      const breathe = Math.sin(elapsed * 2.4) * 0.015;
+      bodyPivot.position.y = 0.78 + simState.jumpY + breathe;
+      bodyPivot.rotation.z = shakeRoll;
+      bodyPivot.rotation.x = -simState.jumpVel * 0.06;
+
+      // 4本の脚のジャンプ連動モーション
+      legPivots.forEach((leg, idx) => {
+        const isFront = idx < 2;
+        const jumpBend = simState.jumpY * (isFront ? -0.9 : 0.7);
+        leg.rotation.x = (isFront ? -0.05 : 0.06) + jumpBend;
+      });
+
+      // 5. 頭部のポインター追従＆魔法うなずき
+      let magicNod = 0;
+      if (simState.magicTimer > 0) {
+        simState.magicTimer = Math.max(0, simState.magicTimer - dt);
+        magicNod = Math.sin((1.0 - simState.magicTimer / 1.6) * Math.PI * 2) * 0.24;
+        hornMaterial.emissiveIntensity = 0.35 + (simState.magicTimer / 1.6) * 1.8;
+        hornLight.intensity = 0.6 + (simState.magicTimer / 1.6) * 2.5;
+      } else {
+        hornMaterial.emissiveIntensity = 0.35 + Math.sin(elapsed * 3.0) * 0.12;
+        hornLight.intensity = 0.65;
+      }
+
+      const targetYaw = THREE.MathUtils.clamp(targetLookNDC.x * 0.45, -0.5, 0.5);
+      const targetPitch = THREE.MathUtils.clamp(-targetLookNDC.y * 0.32, -0.35, 0.35) + magicNod;
+      headPivot.rotation.y = THREE.MathUtils.lerp(headPivot.rotation.y, targetYaw, 0.08);
+      headPivot.rotation.x = THREE.MathUtils.lerp(headPivot.rotation.x, targetPitch, 0.08);
+      headPivot.rotation.z = Math.sin(elapsed * 1.5) * 0.04 - shakeRoll * 1.3;
+
+      // 6. お耳のピクピク動き＆しっぽの優雅な揺れ
+      earPivots.forEach((ear, i) => {
+        const twitch = Math.pow(Math.max(0, Math.sin(elapsed * 3.1 + i * 2.4)), 16) * 0.22;
+        ear.rotation.z = (i === 0 ? 0.32 : -0.32) + (i === 0 ? twitch : -twitch);
+      });
+
+      tailPivot.rotation.y = Math.sin(elapsed * 2.2) * 0.22 + shakeRoll * 1.8;
+      tailPivot.rotation.x = Math.cos(elapsed * 1.8) * 0.08 + simState.jumpY * 0.35;
+
+      // 7. 瞳のまばたき＆嬉しい時の（^ ^）ニッコリ表情制御
+      if (brushPointer === null) {
+        simState.happiness = Math.max(0, simState.happiness - dt * 0.35);
+      }
+      const isHappyFace = simState.happiness > 0.35;
+      const blinkCycle = elapsed % 4.2;
+      const isBlinking = blinkCycle > 4.05;
+
+      eyeGroups.forEach((eye, i) => {
+        eye.visible = !isHappyFace;
+        eye.scale.y = isBlinking ? 0.08 : 1.0;
+        happyEyeMeshes[i].visible = isHappyFace;
+        blushMeshes[i].material.opacity = 0.3 + simState.happiness * 0.5;
+      });
+
+      // 8. 胴体の加速度から毛並みの遅延慣性ベクトル（Spring Inertia）を計算
+      const bodyDelta = bodyPivot.position.clone().sub(simState.prevBodyPos);
+      simState.prevBodyPos.copy(bodyPivot.position);
+
+      simState.inertiaVel.addScaledVector(bodyDelta, -2.6);
+      simState.inertiaVel.multiplyScalar(0.86); // ダンピング減衰
+      furSharedUniforms.uInertiaOffset.value.copy(simState.inertiaVel);
+
+      // 9. 浮遊パーティクル＆魔法バースト更新
+      const spAttr = ambientSparkles.geometry.attributes.position;
+      for (let i = 0; i < sparkleCount; i++) {
+        let py = spAttr.getY(i) + sparkleSpeeds[i] * dt * 0.45;
+        if (py > 4.2) py = 0.1;
+        spAttr.setY(i, py);
+      }
+      spAttr.needsUpdate = true;
+
+      for (let i = burstParticles.length - 1; i >= 0; i--) {
+        const bp = burstParticles[i];
+        bp.life -= dt * 0.95;
+        bp.vel.y -= 2.4 * dt;
+        bp.mesh.position.addScaledVector(bp.vel, dt);
+        bp.mesh.rotation.x += 5 * dt;
+        bp.mesh.rotation.y += 5 * dt;
+        bp.mesh.material.opacity = Math.max(0, bp.life);
+        bp.mesh.scale.setScalar(Math.max(0.01, bp.life));
+        if (bp.life <= 0) {
+          burstGroup.remove(bp.mesh);
+          bp.mesh.geometry.dispose();
+          bp.mesh.material.dispose();
+          burstParticles.splice(i, 1);
+        }
+      }
+
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    // 起動処理
+    function startSimulation() {
+      animate();
+      const loader = document.getElementById('loading-screen');
+      setTimeout(() => {
+        loader.style.opacity = '0';
+        setTimeout(() => loader.remove(), 500);
+      }, 300);
+    }
+    startSimulation();
+  </script>
+</body>
+</html>

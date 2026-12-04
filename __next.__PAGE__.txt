@@ -1,5 +1,5 @@
 1:"$Sreact.fragment"
-2:I[7188,["10","static/chunks/10-fa06383248d10a56.js","8","static/chunks/8-cc9a4c42238f51b5.js","974","static/chunks/app/page-d71eb4c2aaa3fff3.js"],"default"]
+2:I[7188,["10","static/chunks/10-fa06383248d10a56.js","8","static/chunks/8-cc9a4c42238f51b5.js","974","static/chunks/app/page-639d1be22fafa270.js"],"default"]
 3:I[6418,[],"OutletBoundary"]
 4:"$Sreact.suspense"
 :HL["/mori-lab-games/_next/static/css/ea55b5bfb3a5803a.css","style"]

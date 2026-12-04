@@ -1,0 +1,2145 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>マチュピチュ 3D — 遺跡探索と太陽シミュレーター</title>
+  <link rel="stylesheet" href="./interface.css" />
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three.module.min.js" } }
+  </script>
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #090d16;
+      font-family: system-ui, 'Hiragino Sans', 'Yu Gothic', sans-serif;
+      color: #f1f5f9;
+    }
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 1;
+    }
+    #canvas-container canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+    #solar-panel { top: var(--controls-bottom, 4rem); max-height: calc(100dvh - var(--controls-bottom, 4rem) - 4.5rem); overflow-y: auto; }
+    #walk-hud { top: var(--controls-bottom, 4rem); }
+    nav > div { touch-action: pan-x; }
+    :focus-visible { outline: 2px solid #fbbf24; outline-offset: 3px; }
+    /* ダークガラスモーフィズム */
+    .glass-panel {
+      background: rgba(13, 19, 33, 0.72);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+    .glass-btn {
+      background: rgba(30, 41, 59, 0.65);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      transition: all 0.2s ease;
+    }
+    .glass-btn:hover {
+      background: rgba(51, 65, 85, 0.85);
+      border-color: rgba(251, 191, 36, 0.5);
+    }
+    .glass-btn.active {
+      background: linear-gradient(135deg, rgba(217, 119, 6, 0.85), rgba(180, 83, 9, 0.9));
+      border-color: rgba(253, 224, 71, 0.7);
+      color: #fff;
+      box-shadow: 0 0 15px rgba(245, 158, 11, 0.35);
+    }
+    /* カスタムレンジスライダー */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: rgba(255, 255, 255, 0.15);
+      height: 6px;
+      border-radius: 999px;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #f59e0b;
+      border: 2px solid #fff;
+      cursor: pointer;
+      box-shadow: 0 0 10px rgba(245, 158, 11, 0.8);
+    }
+    /* スクロールバー非表示（横スクロールスポットバー用） */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+    /* 3D空間上のHTMLラベルピン */
+    .hotspot-marker {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      pointer-events: auto;
+      cursor: pointer;
+      z-index: 10;
+      transition: opacity 0.25s ease, transform 0.2s ease;
+    }
+    .hotspot-marker:hover {
+      transform: translate(-50%, -108%) scale(1.06);
+      z-index: 20;
+    }
+    .hotspot-pulse {
+      animation: pulseRing 2.2s infinite;
+    }
+    @keyframes pulseRing {
+      0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(251, 191, 36, 0.7); }
+      70% { transform: scale(1); box-shadow: 0 0 0 10px rgba(251, 191, 36, 0); }
+      100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(251, 191, 36, 0); }
+    }
+    /* バーチャルジョイスティック */
+    #joystick-zone {
+      position: fixed;
+      bottom: 88px;
+      left: 20px;
+      width: 116px;
+      height: 116px;
+      border-radius: 50%;
+      background: rgba(15, 23, 42, 0.45);
+      border: 1.5px solid rgba(255, 255, 255, 0.25);
+      backdrop-filter: blur(6px);
+      z-index: 30;
+      display: none;
+      touch-action: none;
+    }
+    #joystick-knob {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 46px;
+      height: 46px;
+      margin-top: -23px;
+      margin-left: -23px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 30% 30%, rgba(251, 191, 36, 0.9), rgba(217, 119, 6, 0.75));
+      border: 2px solid rgba(255, 255, 255, 0.8);
+      box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 3Dキャンバスコンテナ -->
+  <div id="canvas-container"></div>
+
+  <!-- 3D空間上のスポットピンレイヤー -->
+  <div id="markers-layer" class="fixed inset-0 pointer-events-none z-10 overflow-hidden"></div>
+
+  <!-- 初期ローディング画面 -->
+  <div id="loading-screen" class="fixed inset-0 z-50 flex flex-col items-center justify-center bg-slate-950 transition-opacity duration-700">
+    <div class="w-14 h-14 border-4 border-amber-500/30 border-t-amber-400 rounded-full animate-spin mb-4"></div>
+    <h1 class="text-xl md:text-2xl font-bold tracking-wider text-amber-300">MACHU PICCHU 3D</h1>
+    <p id="loading-status" role="status" class="text-sm text-slate-300 mt-1 px-4 text-center">アンデス地形・石積み建築・太陽軌道を生成中…</p>
+    <a href="../" class="hidden glass-btn rounded-xl px-4 py-2 mt-4 text-sm" id="loading-back">ゲーム集へ戻る</a>
+  </div>
+
+  <!-- トップヘッダー＆モード切替 -->
+  <header id="main-controls" class="fixed top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <!-- タイトルバッジ -->
+    <div class="glass-panel rounded-2xl px-3.5 py-2 flex items-center gap-2.5 pointer-events-auto">
+      <div class="w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_8px_#fbbf24]"></div>
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="font-bold text-sm md:text-base tracking-wide text-white">マチュピチュ 3D</span>
+          <span class="hidden sm:inline-block text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/30">13.16°S / 72.54°W</span>
+        </div>
+        <p class="text-[10px] text-slate-300 hidden md:block">遺跡の模式モデル・太陽の動き</p>
+      </div>
+    </div>
+
+    <a href="../" class="glass-panel glass-btn rounded-xl px-3 py-2 text-xs pointer-events-auto">← ゲーム集</a>
+
+    <!-- 右上コントロール群：視点モード・時代復元・パネル開閉 -->
+    <div class="flex items-center gap-1.5 sm:gap-2 pointer-events-auto">
+      <!-- 視点モード切替 -->
+      <div class="glass-panel rounded-2xl p-1 flex items-center gap-1">
+        <button id="btn-mode-orbit" class="glass-btn active rounded-xl px-2.5 py-1.5 text-xs font-medium flex items-center gap-1.5" title="鳥瞰オービットモード">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9"/></svg>
+          <span>鳥瞰</span>
+        </button>
+        <button id="btn-mode-walk" class="glass-btn rounded-xl px-2.5 py-1.5 text-xs font-medium flex items-center gap-1.5" title="地上ウォークスルーモード">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7a4 4 0 11-8 0 4 4 0 018 0zM9 14a6 6 0 00-6 6v1h12v-1a6 6 0 00-6-6z"/></svg>
+          <span>地上探索</span>
+        </button>
+      </div>
+
+      <!-- 15世紀インカ最盛期 復元モードトグル -->
+      <button id="btn-era-toggle" class="glass-panel glass-btn rounded-2xl px-3 py-2 text-xs font-medium flex items-center gap-1.5" title="現在の遺跡と15世紀インカ最盛期の復元姿を切り替え">
+        <span id="era-dot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+        <span id="era-label">現在遺跡</span>
+      </button>
+
+      <!-- ピン表示切替 -->
+      <button id="btn-pins-toggle" class="glass-panel glass-btn active rounded-2xl p-2 text-xs" title="解説マーカーの表示切替">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+      </button>
+
+      <!-- 天文・環境パネル開閉 -->
+      <button id="btn-toggle-solar" aria-label="太陽・環境パネル" class="glass-panel glass-btn active rounded-2xl px-3 py-2 text-xs font-medium flex items-center gap-1">
+        <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/></svg>
+        <span class="hidden sm:inline">太陽・環境</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- 右側：太陽軌道・天文シミュレーターパネル -->
+  <aside id="solar-panel" class="fixed right-3 z-20 w-[calc(100vw-24px)] max-w-[330px] glass-panel rounded-2xl p-3.5">
+    <div class="flex items-center justify-between mb-2.5">
+      <div class="flex items-center gap-2">
+        <span class="text-xs font-bold uppercase tracking-wider text-amber-400">天文・太陽軌道シミュレーター</span>
+      </div>
+      <button id="btn-close-solar" aria-label="太陽・環境パネルを閉じる" class="text-slate-400 hover:text-white p-1">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+      </button>
+    </div>
+
+    <!-- 時刻表示と再生ボタン -->
+    <div class="flex items-center justify-between bg-slate-900/60 rounded-xl px-3 py-2 mb-2.5 border border-white/5">
+      <div>
+        <div class="text-[10px] text-slate-400">現地視太陽時</div>
+        <div id="time-display" class="text-lg font-bold font-mono text-amber-300">07:15</div>
+      </div>
+      <div class="text-right text-[11px] text-slate-300">
+        <div>高度: <span id="sun-alt-display" class="font-mono text-white">16.4°</span></div>
+        <div>方位: <span id="sun-az-display" class="font-mono text-white">66.2°</span></div>
+      </div>
+      <button id="btn-play-time" class="glass-btn rounded-xl p-2 text-amber-300" title="タイムラプス再生/停止">
+        <svg id="icon-play" class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path d="M6.3 2.841A1.5 1.5 0 004 4.11V15.89a1.5 1.5 0 002.3 1.269l9.344-5.89a1.5 1.5 0 000-2.538L6.3 2.84z"/></svg>
+        <svg id="icon-pause" class="w-4 h-4 hidden" fill="currentColor" viewBox="0 0 20 20"><path d="M5.75 3a.75.75 0 00-.75.75v12.5c0 .414.336.75.75.75h1.5a.75.75 0 00.75-.75V3.75A.75.75 0 007.25 3h-1.5zM12.75 3a.75.75 0 00-.75.75v12.5c0 .414.336.75.75.75h1.5a.75.75 0 00.75-.75V3.75a.75.75 0 00-.75-.75h-1.5z"/></svg>
+      </button>
+    </div>
+
+    <!-- 時刻スライダー -->
+    <div class="mb-3">
+      <input id="time-slider" aria-label="現地視太陽時" type="range" min="0" max="24" step="any" value="7.25" class="w-full" />
+      <div class="flex justify-between text-[10px] text-slate-400 mt-1 font-mono">
+        <span>00:00</span>
+        <span>06:00</span>
+        <span>12:00</span>
+        <span>18:00</span>
+        <span>24:00</span>
+      </div>
+    </div>
+
+    <!-- 季節セレクター（南半球基準） -->
+    <div class="mb-3">
+      <div class="text-[11px] text-slate-400 mb-1.5">季節（太陽赤緯 / 南半球基準）</div>
+      <div class="grid grid-cols-3 gap-1.5">
+        <button data-season="winter" class="season-btn glass-btn active rounded-xl py-1.5 text-[11px] font-medium">冬至 (6/21)</button>
+        <button data-season="equinox" class="season-btn glass-btn rounded-xl py-1.5 text-[11px] font-medium">春分/秋分</button>
+        <button data-season="summer" class="season-btn glass-btn rounded-xl py-1.5 text-[11px] font-medium">夏至 (12/21)</button>
+      </div>
+    </div>
+
+    <!-- ワンクリック情景プリセット -->
+    <div>
+      <div class="text-[11px] text-slate-400 mb-1.5">情景・天文プリセット</div>
+      <div class="grid grid-cols-1 gap-1.5">
+        <button data-preset="solstice_dawn" class="preset-btn glass-btn active rounded-xl px-2.5 py-1.5 text-left text-xs flex items-center justify-between">
+          <span>🌅 冬至の朝日（太陽の神殿へ光線入射）</span>
+          <span class="text-[10px] text-amber-300 font-mono">07:15</span>
+        </button>
+        <button data-preset="morning_mist" class="preset-btn glass-btn rounded-xl px-2.5 py-1.5 text-left text-xs flex items-center justify-between">
+          <span>☁️ 朝霧の空中都市（雲海と朝の斜光）</span>
+          <span class="text-[10px] text-slate-300 font-mono">08:20</span>
+        </button>
+        <button data-preset="noon_panorama" class="preset-btn glass-btn rounded-xl px-2.5 py-1.5 text-left text-xs flex items-center justify-between">
+          <span>☀️ 快晴のパノラマ（正午の陽光）</span>
+          <span class="text-[10px] text-slate-300 font-mono">12:10</span>
+        </button>
+        <button data-preset="golden_hour" class="preset-btn glass-btn rounded-xl px-2.5 py-1.5 text-left text-xs flex items-center justify-between">
+          <span>🌇 黄金の夕暮れ（ゴールデンアワー）</span>
+          <span class="text-[10px] text-slate-300 font-mono">17:25</span>
+        </button>
+        <button data-preset="starry_night" class="preset-btn glass-btn rounded-xl px-2.5 py-1.5 text-left text-xs flex items-center justify-between">
+          <span>🌌 アンデスの満天の星空（月光と松明）</span>
+          <span class="text-[10px] text-slate-300 font-mono">22:30</span>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- スポット詳細解説カード（選択時に表示） -->
+  <section id="info-card" class="fixed bottom-20 left-3 right-3 sm:right-auto sm:w-[380px] z-20 glass-panel rounded-2xl p-4 transition-all duration-300 translate-y-6 opacity-0 pointer-events-none">
+    <div class="flex items-start justify-between gap-2 mb-1.5">
+      <div>
+        <span id="info-badge" class="inline-block text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30 mb-1">儀式・天文区画</span>
+        <h2 id="info-title" class="text-base sm:text-lg font-bold text-white leading-tight">太陽の神殿 (Temple of the Sun)</h2>
+        <p id="info-quechua" class="text-[11px] text-amber-200/80 italic">Torreón / Intihuatana Sector</p>
+      </div>
+      <button id="btn-close-info" aria-label="解説を閉じる" class="text-slate-400 hover:text-white p-1 rounded-lg bg-white/5">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <p id="info-desc" class="text-xs sm:text-[13px] text-slate-200 leading-relaxed mb-2.5">
+      自然の巨岩の上に精巧な曲線を描いて築かれたインカ最高峰の石造建築です。
+    </p>
+    <div class="bg-slate-900/70 rounded-xl p-2.5 border border-amber-500/20">
+      <div class="text-[10px] font-bold text-amber-400 mb-0.5">🔭 天文・建築の見どころ</div>
+      <p id="info-astro" class="text-[11px] text-slate-300 leading-snug">
+        冬至の朝に窓から入る光を、このモデルでは演出で表現しています。
+      </p>
+    </div>
+  </section>
+
+  <!-- 地上ウォークスルー操作ガイド＆モバイルジョイスティック -->
+  <div id="walk-hud" class="fixed top-16 left-3 z-20 glass-panel rounded-xl px-3 py-2 text-[11px] text-slate-200 hidden pointer-events-none">
+    <div class="font-bold text-amber-300 mb-0.5">🚶 地上ウォークスルー操作</div>
+    <div class="hidden md:block">移動: <span class="font-mono text-white">W A S D</span> / 矢印キー ｜ 視点: マウスドラッグ</div>
+    <div class="md:hidden">移動: 左下スティック ｜ 視点: 画面右ドラッグ</div>
+  </div>
+
+  <div id="joystick-zone">
+    <div id="joystick-knob"></div>
+  </div>
+
+  <!-- 下部：主要8スポット カメラツアーバー -->
+  <nav class="fixed bottom-3 left-3 right-3 z-20 flex items-center gap-2">
+    <div class="glass-panel rounded-2xl p-1.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar w-full">
+      <button id="btn-overview" class="spot-btn glass-btn active shrink-0 rounded-xl px-3 py-2 text-xs font-medium flex items-center gap-1.5">
+        <span>🏔️</span>
+        <span>全景俯瞰</span>
+      </button>
+      <div id="spot-buttons-container" class="flex items-center gap-1.5"></div>
+    </div>
+  </nav>
+
+  <script>
+    function showStartupError() {
+      document.querySelector('#loading-screen > div').classList.add('hidden');
+      document.getElementById('loading-status').textContent = '3D画面を開始できませんでした。WebGL 2が使えるブラウザーで再読み込みしてください。';
+      document.getElementById('loading-back').classList.remove('hidden');
+    }
+    window.addEventListener('error', event => {
+      if (event.target.id === 'simulation' || (event.message && document.getElementById('loading-screen'))) {
+        showStartupError();
+      }
+    }, true);
+    window.addEventListener('unhandledrejection', () => {
+      if (document.getElementById('loading-screen')) showStartupError();
+    });
+  </script>
+  <script type="module" id="simulation">
+    import * as THREE from 'three';
+    import { OrbitControls } from './vendor/OrbitControls.js';
+
+    /**
+     * マチュピチュ 3D — 遺跡探索と太陽シミュレーター
+     * 地形・建築・テクスチャはブラウザー上で生成する。
+     */
+
+    // ==========================================
+    // 1. 主要8スポットのデータ定義（座標・カメラ・解説）
+    // ==========================================
+    const SPOTS = [
+      {
+        id: 'guardhouse',
+        number: 1,
+        name: '見張り小屋',
+        enName: 'Guardhouse (House of the Caretaker)',
+        category: '農業・監視区画',
+        pos: { x: -34, y: 18.5, z: 36 },
+        camOffset: { x: -16, y: 8.5, z: 16 },
+        desc: '段々畑の最上部に位置する三壁構造の監視所。ここから遺跡全体と背後にそびえるワイナピチュ峰を一望できる、最も象徴的な展望地点です。',
+        astro: 'インカ道（太陽の門インティプンク）から到着した旅人を検問し、都市全体と渓谷の動向を監視する戦略的要衝でした。'
+      },
+      {
+        id: 'temple_sun',
+        number: 2,
+        name: '太陽の神殿',
+        enName: 'Temple of the Sun (Torreón)',
+        category: '王宮・天文儀式区画',
+        pos: { x: -3, y: 11.2, z: 12 },
+        camOffset: { x: 13, y: 7.5, z: 12 },
+        desc: '自然の巨岩の上に優雅な半円弧を描いて築かれたインカ最高峰の切石積み神殿。下部の洞窟には王家の霊廟（ロイヤル・トゥーム）が隠されています。',
+        astro: 'プリセット「冬至の朝日」では、窓から祭壇へ向かう光を演出として表示します。'
+      },
+      {
+        id: 'intihuatana',
+        number: 3,
+        name: 'インティワタナ（日時計）',
+        enName: 'Intihuatana Stone',
+        category: '聖なる丘・天文観測点',
+        pos: { x: -15, y: 16.5, z: -6 },
+        camOffset: { x: 10, y: 6.5, z: 10 },
+        desc: 'ケチュア語で「太陽をつなぎ止める場所」を意味する多面体の聖なる花崗岩。ピラミッド状に積み上げられた段丘の頂上に鎮座しています。',
+        astro: 'この緯度の分点では、視太陽時の正午に太陽は北の空で約77度まで昇ります。季節を切り替えて影の向きを比べられます。'
+      },
+      {
+        id: 'three_windows',
+        number: 4,
+        name: '三つの窓の神殿',
+        enName: 'Temple of the Three Windows',
+        category: '聖なる広場',
+        pos: { x: -11, y: 13.0, z: -14 },
+        camOffset: { x: 12, y: 6.0, z: 9 },
+        desc: '巨石をパズルのように噛み合わせた東壁に、3つの美しい台形の窓が並ぶ神殿。インカ建国神話の「三つの洞窟（タンボ・トコ）」を象徴するとされます。',
+        astro: '東の山の稜線から昇る朝日の最初の光を受け止め、聖なる広場へと導く儀式空間として設計されました。'
+      },
+      {
+        id: 'principal_temple',
+        number: 5,
+        name: '主神殿',
+        enName: 'Principal Temple (Wayrana)',
+        category: '聖なる広場',
+        pos: { x: -16, y: 13.0, z: -19 },
+        camOffset: { x: 11, y: 6.5, z: 11 },
+        desc: '聖なる広場の北側に面する壮大な三壁構造の開放神殿。正面奥の壁には祭壇として使われた巨大な一枚岩が据えられています。',
+        astro: '南側が開かれた「ワラナ」建築様式により、広場に集まった人々が儀式の様子を共有できるようになっていました。'
+      },
+      {
+        id: 'sacred_rock',
+        number: 6,
+        name: '聖なる岩',
+        enName: 'The Sacred Rock (Roca Sagrada)',
+        category: '北端儀式広場',
+        pos: { x: -6, y: 11.2, z: -42 },
+        camOffset: { x: 12, y: 6.0, z: 14 },
+        desc: '高さ約3m、幅約7mの巨大な花崗岩の一枚岩。その輪郭は背後にそびえるワイナピチュ峰および周辺の山々の稜線を写し取ったように彫琢されています。',
+        astro: 'ワイナピチュ登山道の入口に鎮座し、山岳信仰（アプ）における地球と天をつなぐポータルとして崇められました。'
+      },
+      {
+        id: 'condor_temple',
+        number: 7,
+        name: 'コンドルの神殿',
+        enName: 'Temple of the Condor',
+        category: '南東儀式・居住区画',
+        pos: { x: 12, y: 8.5, z: 15 },
+        camOffset: { x: 13, y: 7.0, z: 12 },
+        desc: '翼を広げたアンデスコンドルを模した自然の巨岩と、地面に精緻に彫られたコンドルの頭部・首飾りの彫刻が一体化した独創的な神殿です。',
+        astro: 'インカ宇宙観においてコンドルは「天上界（ハナン・パチャ）」の使者であり、地上と天界の仲介を象徴しています。'
+      },
+      {
+        id: 'urban_sector',
+        number: 8,
+        name: '王宮・居住区画と水路',
+        enName: 'Royal & Residential Sector',
+        category: '市街・生活区画',
+        pos: { x: 11, y: 9.8, z: -8 },
+        camOffset: { x: 16, y: 10.0, z: 16 },
+        desc: '中央広場の東側に広がる整然とした石造住居群（カンチャ）。切妻屋根の石壁、石畳の路地、そして16の噴水（水汲み場）を繋ぐ精巧な石造水路網を備えています。',
+        astro: '急勾配の切妻壁は高山の豪雨を効率よく排水する知恵であり、現在も復元モードで当時のイチュ草葺き屋根の姿を確認できます。'
+      }
+    ];
+
+    // ==========================================
+    // 2. プロシージャルテクスチャ生成エンジン (Canvas 2D)
+    // ==========================================
+    const ProceduralTextures = {
+      // インカ切石積み（アシュラー様式）テクスチャ
+      createAshlarTexture(isPlaster = false) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 512;
+        canvas.height = 512;
+        const ctx = canvas.getContext('2d');
+
+        if (isPlaster) {
+          // 15世紀復元モード用の暖かみのある黄土・漆喰仕上げ
+          ctx.fillStyle = '#c8b496';
+          ctx.fillRect(0, 0, 512, 512);
+          for (let i = 0; i < 6000; i++) {
+            const x = Math.random() * 512;
+            const y = Math.random() * 512;
+            ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,248,230,0.08)' : 'rgba(90,70,45,0.08)';
+            ctx.fillRect(x, y, 3, 3);
+          }
+          // 下部に石積みの腰壁表現
+          ctx.fillStyle = 'rgba(110, 105, 98, 0.45)';
+          ctx.fillRect(0, 380, 512, 132);
+        } else {
+          // 精密な花崗岩の切石積み
+          ctx.fillStyle = '#5c5a55';
+          ctx.fillRect(0, 0, 512, 512);
+
+          const rows = 8;
+          const rowH = 512 / rows;
+          for (let r = 0; r < rows; r++) {
+            let curX = (r % 2) * -32;
+            const y = r * rowH;
+            while (curX < 512) {
+              const w = 58 + Math.sin(r * 7 + curX) * 18;
+              const shade = 128 + Math.floor((Math.random() - 0.5) * 26);
+              const warm = Math.floor(Math.random() * 8);
+              ctx.fillStyle = `rgb(${shade + warm}, ${shade + 2}, ${shade - 4})`;
+              
+              // 角丸の枕状石ブロック（Pillow-faced Inca stone）
+              ctx.beginPath();
+              ctx.roundRect(curX + 2, y + 2, w - 4, rowH - 4, 6);
+              ctx.fill();
+
+              // ハイライトと影のベベル
+              ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+              ctx.lineWidth = 1.5;
+              ctx.stroke();
+
+              ctx.strokeStyle = 'rgba(20,18,15,0.75)';
+              ctx.lineWidth = 2.5;
+              ctx.strokeRect(curX + 0.5, y + 0.5, w - 1, rowH - 1);
+
+              curX += w;
+            }
+          }
+          // 花崗岩の細かな鉱物粒子と地衣類
+          for (let i = 0; i < 4500; i++) {
+            const x = Math.random() * 512;
+            const y = Math.random() * 512;
+            ctx.fillStyle = Math.random() > 0.3 ? 'rgba(30,30,30,0.15)' : 'rgba(235,235,230,0.15)';
+            ctx.fillRect(x, y, 2, 2);
+          }
+        }
+
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        return tex;
+      },
+
+      // 居住区・段々畑用の野面積み石壁テクスチャ
+      createRubbleWallTexture() {
+        const canvas = document.createElement('canvas');
+        canvas.width = 512;
+        canvas.height = 512;
+        const ctx = canvas.getContext('2d');
+
+        ctx.fillStyle = '#3f3d38';
+        ctx.fillRect(0, 0, 512, 512);
+
+        for (let i = 0; i < 240; i++) {
+          const x = Math.random() * 512;
+          const y = Math.random() * 512;
+          const rx = 14 + Math.random() * 24;
+          const ry = 10 + Math.random() * 16;
+          const v = 95 + Math.floor(Math.random() * 45);
+          ctx.fillStyle = `rgb(${v + 4}, ${v}, ${v - 6})`;
+          ctx.beginPath();
+          ctx.ellipse(x, y, rx, ry, (Math.random() - 0.5) * 0.4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(18, 16, 14, 0.7)';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+        // 苔のアクセント
+        for (let i = 0; i < 80; i++) {
+          ctx.fillStyle = 'rgba(72, 105, 52, 0.25)';
+          ctx.beginPath();
+          ctx.arc(Math.random() * 512, Math.random() * 512, 6 + Math.random() * 14, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(3, 2);
+        return tex;
+      },
+
+      // アンデスの緑の芝生・山肌テクスチャ
+      createGrassTexture() {
+        const canvas = document.createElement('canvas');
+        canvas.width = 512;
+        canvas.height = 512;
+        const ctx = canvas.getContext('2d');
+
+        ctx.fillStyle = '#3b5e2b';
+        ctx.fillRect(0, 0, 512, 512);
+
+        const colors = ['#476f34', '#2e4c21', '#567d3c', '#637a3a', '#263e1b'];
+        for (let i = 0; i < 14000; i++) {
+          ctx.fillStyle = colors[Math.floor(Math.random() * colors.length)];
+          const x = Math.random() * 512;
+          const y = Math.random() * 512;
+          ctx.fillRect(x, y, 2, 5);
+        }
+
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(16, 16);
+        return tex;
+      },
+
+      // イチュ草（茅葺き屋根）テクスチャ（15世紀復元モード用）
+      createThatchTexture() {
+        const canvas = document.createElement('canvas');
+        canvas.width = 512;
+        canvas.height = 512;
+        const ctx = canvas.getContext('2d');
+
+        ctx.fillStyle = '#8c6d3f';
+        ctx.fillRect(0, 0, 512, 512);
+
+        for (let i = 0; i < 9000; i++) {
+          const x = Math.random() * 512;
+          const y = Math.random() * 512;
+          const len = 14 + Math.random() * 22;
+          ctx.strokeStyle = Math.random() > 0.4 ? 'rgba(185, 152, 92, 0.55)' : 'rgba(82, 60, 30, 0.55)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + (Math.random() - 0.5) * 4, y + len);
+          ctx.stroke();
+        }
+        // 横方向の縛り縄ライン
+        for (let y = 64; y < 512; y += 64) {
+          ctx.fillStyle = 'rgba(55, 38, 18, 0.45)';
+          ctx.fillRect(0, y, 512, 4);
+        }
+
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(2, 2);
+        return tex;
+      },
+
+      // 花崗岩の山肌・岩盤テクスチャ
+      createGraniteRockTexture() {
+        const canvas = document.createElement('canvas');
+        canvas.width = 512;
+        canvas.height = 512;
+        const ctx = canvas.getContext('2d');
+
+        ctx.fillStyle = '#686661';
+        ctx.fillRect(0, 0, 512, 512);
+
+        for (let i = 0; i < 3000; i++) {
+          const x = Math.random() * 512;
+          const y = Math.random() * 512;
+          const w = 4 + Math.random() * 18;
+          const h = 4 + Math.random() * 18;
+          const g = 85 + Math.floor(Math.random() * 55);
+          ctx.fillStyle = `rgba(${g + 4}, ${g + 2}, ${g}, 0.35)`;
+          ctx.fillRect(x, y, w, h);
+        }
+        // 岩の亀裂
+        ctx.strokeStyle = 'rgba(35, 34, 32, 0.45)';
+        ctx.lineWidth = 2;
+        for (let i = 0; i < 45; i++) {
+          ctx.beginPath();
+          let sx = Math.random() * 512;
+          let sy = Math.random() * 512;
+          ctx.moveTo(sx, sy);
+          for (let s = 0; s < 5; s++) {
+            sx += (Math.random() - 0.5) * 60;
+            sy += Math.random() * 50;
+            ctx.lineTo(sx, sy);
+          }
+          ctx.stroke();
+        }
+
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(4, 4);
+        return tex;
+      }
+    };
+
+    // ==========================================
+    // 3. Three.js シーン初期化とマテリアル管理
+    // ==========================================
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x8faec9, 0.0021);
+
+    const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.5, 1600);
+    camera.position.set(-56, 61, 56);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    container.appendChild(renderer.domElement);
+
+    // 共通マテリアル
+    const ashlarTex = ProceduralTextures.createAshlarTexture(false);
+    const plasterTex = ProceduralTextures.createAshlarTexture(true);
+    const rubbleTex = ProceduralTextures.createRubbleWallTexture();
+    const grassTex = ProceduralTextures.createGrassTexture();
+    const thatchTex = ProceduralTextures.createThatchTexture();
+    const rockTex = ProceduralTextures.createGraniteRockTexture();
+
+    const materials = {
+      ashlarWall: new THREE.MeshStandardMaterial({
+        map: ashlarTex,
+        bumpMap: ashlarTex,
+        bumpScale: 0.14,
+        roughness: 0.82,
+        metalness: 0.05
+      }),
+      rubbleWall: new THREE.MeshStandardMaterial({
+        map: rubbleTex,
+        bumpMap: rubbleTex,
+        bumpScale: 0.18,
+        roughness: 0.88,
+        metalness: 0.04
+      }),
+      grass: new THREE.MeshStandardMaterial({
+        map: grassTex,
+        bumpMap: grassTex,
+        bumpScale: 0.08,
+        roughness: 0.9,
+        metalness: 0.0
+      }),
+      thatch: new THREE.MeshStandardMaterial({
+        map: thatchTex,
+        bumpMap: thatchTex,
+        bumpScale: 0.2,
+        roughness: 0.95,
+        side: THREE.DoubleSide
+      }),
+      rock: new THREE.MeshStandardMaterial({
+        map: rockTex,
+        bumpMap: rockTex,
+        bumpScale: 0.25,
+        roughness: 0.86,
+        metalness: 0.06
+      }),
+      water: new THREE.MeshStandardMaterial({
+        color: 0x2b7a78,
+        roughness: 0.15,
+        metalness: 0.1,
+        transparent: true,
+        opacity: 0.85
+      })
+    };
+
+    // 復元モード切り替え用オブジェクト配列
+    const restorationRoofs = [];
+    const restorationTorches = [];
+    let isRestoredEra = false;
+
+    // ==========================================
+    // 4. 地形・山並み・雲海・インカ建築の構築
+    // ==========================================
+    const worldGroup = new THREE.Group();
+    scene.add(worldGroup);
+
+    // 4-1. マチュピチュの鞍部（サドル）地形メッシュ
+    function getTerrainHeight(x, z) {
+      // 遺跡中心部はなだらかな尾根、周囲は急峻な渓谷へ落ち込む
+      const distX = Math.abs(x);
+      let h = 10.5;
+      // 南（+Z）へ行くほど高く（農業段々畑）、北（-Z）へ緩やかに下り聖なる岩へ
+      h += z * 0.16;
+      // 西側（-X）の聖なる丘・見張り小屋方面が高台
+      if (x < 0) {
+        h += Math.min(8.5, (-x) * 0.22);
+      } else {
+        h -= Math.min(4.0, x * 0.12);
+      }
+      // 東西の断崖絶壁（ウルバンバ渓谷への落ち込み）
+      if (distX > 36) {
+        const drop = (distX - 36);
+        h -= Math.pow(drop, 1.45) * 0.75;
+      }
+      // 南端の落ち込み
+      if (z > 48) {
+        h -= Math.pow(z - 48, 1.4) * 0.6;
+      }
+      // 北端（ワイナピチュへの鞍部）
+      if (z < -48) {
+        const d = -z - 48;
+        h -= d * 0.35;
+      }
+      // 自然な起伏ノイズ
+      h += Math.sin(x * 0.08) * Math.cos(z * 0.08) * 0.65;
+      return Math.max(-95, h);
+    }
+
+    function buildBaseTerrain() {
+      const geo = new THREE.PlaneGeometry(240, 240, 96, 96);
+      geo.rotateX(-Math.PI / 2);
+      const pos = geo.attributes.position;
+      const colors = [];
+
+      const cGrass = new THREE.Color(0x3f632d);
+      const cCliff = new THREE.Color(0x52524e);
+
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const z = pos.getZ(i);
+        const y = getTerrainHeight(x, z);
+        pos.setY(i, y);
+
+        // 急斜面は岩肌色、緩斜面は緑の芝生色
+        const slopeFactor = THREE.MathUtils.clamp((10 - y) / 28, 0, 1);
+        const col = cGrass.clone().lerp(cCliff, slopeFactor * 0.85);
+        colors.push(col.r, col.g, col.b);
+      }
+      geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      geo.computeVertexNormals();
+
+      const mat = new THREE.MeshStandardMaterial({
+        map: grassTex,
+        vertexColors: true,
+        roughness: 0.9,
+        metalness: 0.02
+      });
+      const terrain = new THREE.Mesh(geo, mat);
+      terrain.receiveShadow = true;
+      worldGroup.add(terrain);
+    }
+
+    // 4-2. 象徴的な岩峰「ワイナピチュ」＆周辺アンデス山脈
+    function buildMountainPeaks() {
+      const createMountain = (cx, cz, radiusX, radiusZ, height, sharpness, seed) => {
+        const geo = new THREE.ConeGeometry(1, height, 48, 24, false);
+        const pos = geo.attributes.position;
+        for (let i = 0; i < pos.count; i++) {
+          let vx = pos.getX(i);
+          let vy = pos.getY(i) + height * 0.5; // 0 〜 height
+          let vz = pos.getZ(i);
+
+          const ratio = 1 - (vy / height);
+          const profile = Math.pow(ratio, sharpness);
+          const angle = Math.atan2(vz, vx);
+
+          // 岩稜のひだ（リッジ）をプロシージャル生成
+          const ridge = 1 + 0.18 * Math.sin(angle * 5 + seed) + 0.11 * Math.cos(angle * 9 - seed * 2) + 0.06 * Math.sin(vy * 0.08 + angle * 3);
+          vx = Math.cos(angle) * radiusX * profile * ridge;
+          vz = Math.sin(angle) * radiusZ * profile * ridge;
+
+          pos.setXYZ(i, vx, vy - 75, vz);
+        }
+        geo.computeVertexNormals();
+
+        // 頂上付近は花崗岩露出、中腹以下は亜熱帯雲霧林の緑
+        const count = pos.count;
+        const cols = new Float32Array(count * 3);
+        const rockCol = new THREE.Color(0x6b6a65);
+        const forestCol = new THREE.Color(0x2d4a22);
+        for (let i = 0; i < count; i++) {
+          const y = pos.getY(i);
+          const t = THREE.MathUtils.clamp((y - 25) / 55, 0, 1);
+          const c = forestCol.clone().lerp(rockCol, t);
+          cols[i * 3] = c.r;
+          cols[i * 3 + 1] = c.g;
+          cols[i * 3 + 2] = c.b;
+        }
+        geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+
+        const mat = new THREE.MeshStandardMaterial({
+          map: rockTex,
+          vertexColors: true,
+          roughness: 0.88,
+          metalness: 0.04
+        });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(cx, 0, cz);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        worldGroup.add(mesh);
+        return mesh;
+      };
+
+      // ワイナピチュ峰（遺跡の北側 -Z にそびえる象徴的岩峰）
+      createMountain(-8, -135, 62, 54, 178, 1.25, 1.2);
+      // プチ・ピチュ（ワイナピチュの手前小峰）
+      createMountain(-42, -108, 34, 30, 126, 1.15, 2.7);
+      // マチュピチュ山（南側 +Z の巨大な山塊）
+      createMountain(15, 195, 145, 110, 235, 0.95, 4.1);
+      // 周囲のウルバンバ渓谷の外輪山
+      createMountain(-230, -40, 150, 180, 260, 0.9, 0.5);
+      createMountain(230, -60, 160, 190, 275, 0.88, 3.3);
+      createMountain(190, 150, 150, 150, 240, 0.92, 5.2);
+      createMountain(-210, 140, 140, 160, 250, 0.9, 1.9);
+    }
+
+    // 4-3. ウルバンバ渓谷の流れる雲海・朝霧レイヤー
+    const cloudLayers = [];
+    function buildCloudSea() {
+      const cloudCanvas = document.createElement('canvas');
+      cloudCanvas.width = 512;
+      cloudCanvas.height = 512;
+      const ctx = cloudCanvas.getContext('2d');
+      ctx.clearRect(0, 0, 512, 512);
+
+      for (let i = 0; i < 65; i++) {
+        const x = Math.random() * 512;
+        const y = Math.random() * 512;
+        const r = 45 + Math.random() * 95;
+        const grad = ctx.createRadialGradient(x, y, 5, x, y, r);
+        grad.addColorStop(0, 'rgba(255, 255, 255, 0.22)');
+        grad.addColorStop(0.5, 'rgba(240, 246, 255, 0.09)');
+        grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      const cloudTex = new THREE.CanvasTexture(cloudCanvas);
+      cloudTex.wrapS = THREE.RepeatWrapping;
+      cloudTex.wrapT = THREE.RepeatWrapping;
+      cloudTex.repeat.set(3, 3);
+
+      const heights = [-28, -14, -2];
+      heights.forEach((h, idx) => {
+        const geo = new THREE.PlaneGeometry(900, 900);
+        geo.rotateX(-Math.PI / 2);
+        const mat = new THREE.MeshLambertMaterial({
+          map: cloudTex,
+          transparent: true,
+          opacity: idx === 2 ? 0.32 : 0.65,
+          depthWrite: false
+        });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.y = h;
+        worldGroup.add(mesh);
+        cloudLayers.push({ mesh, tex: cloudTex, speedX: 0.00018 * (idx + 1), speedZ: 0.00011 * (idx + 1), baseOpacity: mat.opacity });
+      });
+    }
+
+    // 4-4. アンデネス（段々畑）と石段の構築
+    function buildAndenesTerraces() {
+      const terraceGroup = new THREE.Group();
+
+      // 農業区画の多段テラス（南側斜面と東側斜面）
+      const southTerraces = [
+        { x: -16, y: 17.5, z: 36, w: 36, d: 7.5, h: 2.2 },
+        { x: -14, y: 15.8, z: 29, w: 42, d: 7.5, h: 2.2 },
+        { x: -12, y: 14.2, z: 22, w: 46, d: 7.5, h: 2.2 },
+        { x: -18, y: 12.8, z: 15, w: 26, d: 7.0, h: 2.0 },
+        { x: -24, y: 11.6, z: 8,  w: 22, d: 7.0, h: 2.0 },
+        // 東側斜面の段々畑
+        { x: 24,  y: 8.6,  z: -4, w: 12, d: 38,  h: 2.4 },
+        { x: 30,  y: 6.4,  z: -2, w: 11, d: 44,  h: 2.4 },
+        { x: 35,  y: 4.2,  z: 0,  w: 10, d: 48,  h: 2.5 },
+        // 中央広場（メインプラザ）の段差芝生
+        { x: -1,  y: 10.6, z: -12, w: 15, d: 34, h: 1.4 },
+        { x: 4,   y: 9.8,  z: -12, w: 14, d: 36, h: 1.4 },
+        // インティワタナのピラミッド段丘
+        { x: -15, y: 13.8, z: -6, w: 14, d: 13, h: 2.0 },
+        { x: -15, y: 15.2, z: -6, w: 10, d: 9.5, h: 1.8 },
+        { x: -15, y: 16.2, z: -6, w: 6.5, d: 6.5, h: 1.3 }
+      ];
+
+      southTerraces.forEach(t => {
+        // 石垣擁壁ボックス
+        const wallGeo = new THREE.BoxGeometry(t.w, t.h, t.d);
+        const wall = new THREE.Mesh(wallGeo, materials.rubbleWall);
+        wall.position.set(t.x, t.y - t.h * 0.5, t.z);
+        wall.castShadow = true;
+        wall.receiveShadow = true;
+        terraceGroup.add(wall);
+
+        // 上面の緑の芝生層
+        const topGeo = new THREE.BoxGeometry(t.w - 0.3, 0.22, t.d - 0.3);
+        const top = new THREE.Mesh(topGeo, materials.grass);
+        top.position.set(t.x, t.y + 0.08, t.z);
+        top.receiveShadow = true;
+        terraceGroup.add(top);
+      });
+
+      // 農業区画を貫く石段
+      for (let i = 0; i < 18; i++) {
+        const stepGeo = new THREE.BoxGeometry(2.2, 0.35, 1.2);
+        const step = new THREE.Mesh(stepGeo, materials.ashlarWall);
+        step.position.set(-22, 11.8 + i * 0.38, 12 + i * 1.45);
+        step.castShadow = true;
+        step.receiveShadow = true;
+        terraceGroup.add(step);
+      }
+
+      worldGroup.add(terraceGroup);
+    }
+
+    // 4-5. 台形の窓・出入口を持つインカ建築ビルダー
+    function createIncaBuilding(opts) {
+      const {
+        x, y, z,
+        width = 6,
+        depth = 4.2,
+        wallHeight = 2.6,
+        gableHeight = 1.6,
+        rotY = 0,
+        openSide = null, // 'front' | 'back' | 'left' | 'right' | null (ワラナ三壁構造用)
+        doorFront = true,
+        windowsFront = 2,
+        windowsBack = 1,
+        hasRoof = true,
+        isAshlar = false
+      } = opts;
+
+      const group = new THREE.Group();
+      group.position.set(x, y, z);
+      group.rotation.y = rotY;
+
+      const mat = isAshlar ? materials.ashlarWall : materials.rubbleWall;
+      const thick = 0.45;
+
+      // 台形の開口部（窓・ドア）をくり抜いた壁をExtrudeGeometryで生成するヘルパー
+      const makeWallWithOpenings = (w, h, openings) => {
+        const shape = new THREE.Shape();
+        shape.moveTo(-w / 2, 0);
+        shape.lineTo(w / 2, 0);
+        shape.lineTo(w / 2, h);
+        shape.lineTo(-w / 2, h);
+        shape.closePath();
+
+        openings.forEach(op => {
+          const hole = new THREE.Path();
+          const bw = op.bottomW / 2;
+          const tw = op.topW / 2;
+          hole.moveTo(op.cx - bw, op.bottomY);
+          hole.lineTo(op.cx + bw, op.bottomY);
+          hole.lineTo(op.cx + tw, op.topY);
+          hole.lineTo(op.cx - tw, op.topY);
+          hole.closePath();
+          shape.holes.push(hole);
+        });
+
+        const geo = new THREE.ExtrudeGeometry(shape, {
+          depth: thick,
+          bevelEnabled: true,
+          bevelThickness: 0.03,
+          bevelSize: 0.02,
+          bevelSegments: 1
+        });
+        geo.translate(0, 0, -thick / 2);
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        return mesh;
+      };
+
+      // 切妻三角壁（側面）を生成
+      const makeGableSideWall = (d, h, gh) => {
+        const shape = new THREE.Shape();
+        shape.moveTo(-d / 2, 0);
+        shape.lineTo(d / 2, 0);
+        shape.lineTo(d / 2, h);
+        shape.lineTo(0, h + gh);
+        shape.lineTo(-d / 2, h);
+        shape.closePath();
+
+        // 切妻上部の小さな台形換気窓
+        if (gh > 0.8) {
+          const hole = new THREE.Path();
+          hole.moveTo(-0.28, h + 0.15);
+          hole.lineTo(0.28, h + 0.15);
+          hole.lineTo(0.20, h + gh * 0.65);
+          hole.lineTo(-0.20, h + gh * 0.65);
+          hole.closePath();
+          shape.holes.push(hole);
+        }
+
+        const geo = new THREE.ExtrudeGeometry(shape, {
+          depth: thick,
+          bevelEnabled: true,
+          bevelThickness: 0.03,
+          bevelSize: 0.02,
+          bevelSegments: 1
+        });
+        geo.translate(0, 0, -thick / 2);
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        return mesh;
+      };
+
+      // 前壁 (+Z)
+      if (openSide !== 'front') {
+        const ops = [];
+        if (doorFront) {
+          ops.push({ cx: 0, bottomY: 0, topY: wallHeight * 0.74, bottomW: 1.05, topW: 0.82 });
+        }
+        if (windowsFront > 0) {
+          const span = width / (windowsFront + 1);
+          for (let i = 1; i <= windowsFront; i++) {
+            const wx = -width / 2 + span * i;
+            if (!doorFront || Math.abs(wx) > 1.1) {
+              ops.push({ cx: wx, bottomY: wallHeight * 0.42, topY: wallHeight * 0.76, bottomW: 0.72, topW: 0.56 });
+            }
+          }
+        }
+        const frontWall = makeWallWithOpenings(width, wallHeight, ops);
+        frontWall.position.z = depth / 2 - thick / 2;
+        group.add(frontWall);
+      }
+
+      // 後壁 (-Z)
+      if (openSide !== 'back') {
+        const ops = [];
+        if (windowsBack > 0) {
+          const span = width / (windowsBack + 1);
+          for (let i = 1; i <= windowsBack; i++) {
+            const wx = -width / 2 + span * i;
+            ops.push({ cx: wx, bottomY: wallHeight * 0.42, topY: wallHeight * 0.76, bottomW: 0.75, topW: 0.58 });
+          }
+        }
+        const backWall = makeWallWithOpenings(width, wallHeight, ops);
+        backWall.position.z = -depth / 2 + thick / 2;
+        group.add(backWall);
+      }
+
+      // 左右切妻壁
+      const leftWall = makeGableSideWall(depth, wallHeight, gableHeight);
+      leftWall.rotation.y = Math.PI / 2;
+      leftWall.position.x = -width / 2 + thick / 2;
+      group.add(leftWall);
+
+      const rightWall = makeGableSideWall(depth, wallHeight, gableHeight);
+      rightWall.rotation.y = Math.PI / 2;
+      rightWall.position.x = width / 2 - thick / 2;
+      group.add(rightWall);
+
+      // 15世紀復元モード用：イチュ草の急勾配茅葺き屋根
+      if (hasRoof) {
+        const roofGroup = new THREE.Group();
+        const slopeLen = Math.hypot(depth / 2 + 0.45, gableHeight + 0.25);
+        const slopeAngle = Math.atan2(gableHeight, depth / 2);
+
+        const roofPlaneGeo = new THREE.BoxGeometry(width + 0.7, 0.24, slopeLen);
+        const frontRoof = new THREE.Mesh(roofPlaneGeo, materials.thatch);
+        frontRoof.position.set(0, wallHeight + gableHeight * 0.48, depth * 0.26);
+        frontRoof.rotation.x = slopeAngle;
+        frontRoof.castShadow = true;
+        frontRoof.receiveShadow = true;
+
+        const backRoof = new THREE.Mesh(roofPlaneGeo, materials.thatch);
+        backRoof.position.set(0, wallHeight + gableHeight * 0.48, -depth * 0.26);
+        backRoof.rotation.x = -slopeAngle;
+        backRoof.castShadow = true;
+        backRoof.receiveShadow = true;
+
+        // 棟木（リッジキャップ）
+        const ridgeGeo = new THREE.CylinderGeometry(0.18, 0.18, width + 0.8, 8);
+        ridgeGeo.rotateZ(Math.PI / 2);
+        const ridge = new THREE.Mesh(ridgeGeo, materials.thatch);
+        ridge.position.set(0, wallHeight + gableHeight + 0.08, 0);
+
+        roofGroup.add(frontRoof, backRoof, ridge);
+        roofGroup.visible = false; // 初期状態（現在遺跡）は非表示
+        group.add(roofGroup);
+        restorationRoofs.push(roofGroup);
+      }
+
+      worldGroup.add(group);
+      return group;
+    }
+
+    // 4-6. 特別な象徴遺構の個別モデリング
+    let solsticeLightBeam = null;
+
+    function buildIconicMonuments() {
+      // ① 見張り小屋（Guardhouse）
+      createIncaBuilding({
+        x: -34, y: 18.0, z: 36,
+        width: 6.4, depth: 4.4, wallHeight: 2.5, gableHeight: 1.5,
+        rotY: 0.35, openSide: 'front', doorFront: false, windowsFront: 0, windowsBack: 2,
+        isAshlar: false
+      });
+
+      // ② 太陽の神殿（Temple of the Sun / トレオン）＋ 冬至の太陽光線ギミック
+      const sunTempleGroup = new THREE.Group();
+      sunTempleGroup.position.set(-3, 10.6, 12);
+
+      // 下部の自然巨岩（ロイヤル・トゥームの岩盤）
+      const baseRockGeo = new THREE.DodecahedronGeometry(3.6, 1);
+      baseRockGeo.scale(1.2, 0.65, 1.1);
+      const baseRock = new THREE.Mesh(baseRockGeo, materials.rock);
+      baseRock.position.set(0, 0.6, 0);
+      baseRock.castShadow = true;
+      baseRock.receiveShadow = true;
+      sunTempleGroup.add(baseRock);
+
+      // 半円形の精緻な切石積み曲線壁（東向きの天文観測窓を開口）
+      const radius = 3.1;
+      const wallH = 2.7;
+      const segments = 24;
+      for (let i = 0; i < segments; i++) {
+        const a0 = -Math.PI * 0.15 + (i / segments) * Math.PI * 1.35;
+        const a1 = -Math.PI * 0.15 + ((i + 1) / segments) * Math.PI * 1.35;
+        const midA = (a0 + a1) * 0.5;
+        const segLen = radius * (a1 - a0) + 0.08;
+
+        // 東向き（冬至の太陽方位角 約66度付近）に観測用の台形窓を開ける
+        const isSolsticeWindow = (i === 5 || i === 6);
+        const h = isSolsticeWindow ? wallH * 0.45 : wallH;
+
+        const blockGeo = new THREE.BoxGeometry(0.45, h, segLen);
+        const block = new THREE.Mesh(blockGeo, materials.ashlarWall);
+        block.position.set(Math.cos(midA) * radius, 1.2 + h * 0.5, -Math.sin(midA) * radius);
+        block.rotation.y = midA;
+        block.castShadow = true;
+        block.receiveShadow = true;
+        sunTempleGroup.add(block);
+
+        // 窓の上部まぐさ石（リンテル）
+        if (isSolsticeWindow) {
+          const lintelGeo = new THREE.BoxGeometry(0.48, 0.55, segLen);
+          const lintel = new THREE.Mesh(lintelGeo, materials.ashlarWall);
+          lintel.position.set(Math.cos(midA) * radius, 1.2 + wallH - 0.27, -Math.sin(midA) * radius);
+          lintel.rotation.y = midA;
+          lintel.castShadow = true;
+          sunTempleGroup.add(lintel);
+        }
+      }
+
+      // 神殿中央の祭壇石（太陽の儀式岩）
+      const altarGeo = new THREE.BoxGeometry(1.7, 0.75, 1.2);
+      const altar = new THREE.Mesh(altarGeo, materials.rock);
+      altar.position.set(-0.4, 1.55, 0.2);
+      altar.rotation.y = 0.4;
+      altar.castShadow = true;
+      altar.receiveShadow = true;
+      sunTempleGroup.add(altar);
+
+      // 太陽の神殿 15世紀復元用 円錐茅葺き屋根
+      const coneRoofGeo = new THREE.ConeGeometry(3.6, 2.3, 24, 1, true);
+      const coneRoof = new THREE.Mesh(coneRoofGeo, materials.thatch);
+      coneRoof.position.set(0, 1.2 + wallH + 1.1, 0);
+      coneRoof.visible = false;
+      sunTempleGroup.add(coneRoof);
+      restorationRoofs.push(coneRoof);
+
+      // 冬至の朝日が窓から祭壇石へ差し込むゴッドレイ（光線メッシュ）
+      const beamGeo = new THREE.CylinderGeometry(0.28, 0.55, 5.2, 16, 1, true);
+      beamGeo.rotateZ(Math.PI / 2);
+      const beamMat = new THREE.MeshBasicMaterial({
+        color: 0xffd269,
+        transparent: true,
+        opacity: 0.42,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      });
+      solsticeLightBeam = new THREE.Mesh(beamGeo, beamMat);
+      solsticeLightBeam.position.set(1.2, 2.35, -0.85);
+      solsticeLightBeam.rotation.y = 0.42;
+      solsticeLightBeam.rotation.z = -0.26;
+      sunTempleGroup.add(solsticeLightBeam);
+
+      worldGroup.add(sunTempleGroup);
+
+      // ③ インティワタナ（日時計の聖なる岩）
+      const intiGroup = new THREE.Group();
+      intiGroup.position.set(-15, 16.9, -6);
+
+      const intiBaseGeo = new THREE.BoxGeometry(2.4, 0.65, 2.1);
+      const intiBase = new THREE.Mesh(intiBaseGeo, materials.rock);
+      intiBase.position.y = 0.3;
+      intiBase.rotation.y = 0.25;
+      intiBase.castShadow = true;
+      intiBase.receiveShadow = true;
+      intiGroup.add(intiBase);
+
+      // 太陽の影を落とす直立した日時計柱（グノモン）
+      const gnomonGeo = new THREE.BoxGeometry(0.45, 0.95, 0.42);
+      const gnomon = new THREE.Mesh(gnomonGeo, materials.rock);
+      gnomon.position.set(0.1, 0.95, -0.05);
+      gnomon.rotation.set(0.12, 0.25, -0.08);
+      gnomon.castShadow = true;
+      gnomon.receiveShadow = true;
+      intiGroup.add(gnomon);
+
+      worldGroup.add(intiGroup);
+
+      // ④ 三つの窓の神殿（Temple of the Three Windows）
+      createIncaBuilding({
+        x: -11, y: 11.4, z: -14,
+        width: 8.2, depth: 4.2, wallHeight: 3.1, gableHeight: 1.5,
+        rotY: -Math.PI / 2, openSide: 'front', doorFront: false, windowsFront: 0, windowsBack: 3,
+        isAshlar: true
+      });
+
+      // ⑤ 主神殿（Principal Temple）
+      createIncaBuilding({
+        x: -16, y: 11.4, z: -19,
+        width: 8.6, depth: 5.0, wallHeight: 3.4, gableHeight: 1.7,
+        rotY: 0, openSide: 'front', doorFront: false, windowsFront: 0, windowsBack: 0,
+        isAshlar: true
+      });
+
+      // ⑥ 聖なる岩（Sacred Rock）＋ 両脇のワラナ
+      const sacredRockGroup = new THREE.Group();
+      sacredRockGroup.position.set(-6, 10.6, -42);
+
+      // 台座
+      const srPedestal = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.5, 2.2), materials.ashlarWall);
+      srPedestal.position.y = 0.25;
+      srPedestal.receiveShadow = true;
+      sacredRockGroup.add(srPedestal);
+
+      // ワイナピチュ峰のシルエットに似た一枚岩
+      const srShape = new THREE.Shape();
+      srShape.moveTo(-3.2, 0);
+      srShape.lineTo(3.2, 0);
+      srShape.lineTo(2.7, 1.8);
+      srShape.lineTo(0.8, 3.1);
+      srShape.lineTo(-1.4, 2.5);
+      srShape.lineTo(-2.9, 1.3);
+      srShape.closePath();
+
+      const srGeo = new THREE.ExtrudeGeometry(srShape, {
+        depth: 1.1,
+        bevelEnabled: true,
+        bevelThickness: 0.2,
+        bevelSize: 0.15,
+        bevelSegments: 2
+      });
+      srGeo.translate(0, 0.45, -0.55);
+      const srMesh = new THREE.Mesh(srGeo, materials.rock);
+      srMesh.castShadow = true;
+      srMesh.receiveShadow = true;
+      sacredRockGroup.add(srMesh);
+      worldGroup.add(sacredRockGroup);
+
+      // 聖なる岩の左右のワラナ建物
+      createIncaBuilding({
+        x: -14, y: 10.6, z: -38, width: 5.2, depth: 3.8, wallHeight: 2.3, gableHeight: 1.3,
+        rotY: Math.PI / 2, openSide: 'front', doorFront: false, windowsFront: 0, windowsBack: 1
+      });
+      createIncaBuilding({
+        x: 2, y: 10.6, z: -38, width: 5.2, depth: 3.8, wallHeight: 2.3, gableHeight: 1.3,
+        rotY: -Math.PI / 2, openSide: 'front', doorFront: false, windowsFront: 0, windowsBack: 1
+      });
+
+      // ⑦ コンドルの神殿（Temple of the Condor）
+      const condorGroup = new THREE.Group();
+      condorGroup.position.set(12, 8.2, 15);
+
+      // 翼を表す左右の巨大な傾いた岩盤
+      const leftWing = new THREE.Mesh(new THREE.BoxGeometry(3.4, 3.8, 1.2), materials.rock);
+      leftWing.position.set(-2.1, 1.8, -0.5);
+      leftWing.rotation.set(0.15, 0.35, 0.28);
+      leftWing.castShadow = true;
+      condorGroup.add(leftWing);
+
+      const rightWing = new THREE.Mesh(new THREE.BoxGeometry(3.4, 3.6, 1.2), materials.rock);
+      rightWing.position.set(2.1, 1.7, -0.3);
+      rightWing.rotation.set(0.15, -0.35, -0.28);
+      rightWing.castShadow = true;
+      condorGroup.add(rightWing);
+
+      // 地面のコンドル頭部と白い首飾り彫刻
+      const headGeo = new THREE.CylinderGeometry(0.45, 0.65, 0.35, 12);
+      const head = new THREE.Mesh(headGeo, materials.ashlarWall);
+      head.position.set(0, 0.2, 1.1);
+      condorGroup.add(head);
+
+      worldGroup.add(condorGroup);
+
+      // ⑧ 王宮・居住区画（Urban Sector）の建物群＆水路
+      const urbanBuildings = [
+        { x: 9,  y: 9.8, z: -18, w: 7.5, d: 4.5, rot: 0, ashlar: false },
+        { x: 9,  y: 9.8, z: -11, w: 7.5, d: 4.5, rot: Math.PI, ashlar: false },
+        { x: 17, y: 9.2, z: -15, w: 6.2, d: 4.2, rot: Math.PI / 2, ashlar: false },
+        { x: 10, y: 9.8, z: -2,  w: 8.0, d: 4.6, rot: 0, ashlar: true },
+        { x: 10, y: 9.8, z: 5,   w: 7.2, d: 4.4, rot: Math.PI, ashlar: false },
+        { x: 18, y: 9.2, z: 2,   w: 6.4, d: 4.2, rot: -Math.PI / 2, ashlar: false },
+        { x: 16, y: 8.8, z: 23,  w: 6.8, d: 4.2, rot: 0.2, ashlar: false },
+        { x: 8,  y: 9.2, z: 24,  w: 6.0, d: 4.0, rot: -0.15, ashlar: false }
+      ];
+
+      urbanBuildings.forEach(b => {
+        createIncaBuilding({
+          x: b.x, y: b.y, z: b.z,
+          width: b.w, depth: b.d,
+          wallHeight: 2.5, gableHeight: 1.5,
+          rotY: b.rot,
+          doorFront: true,
+          windowsFront: 2,
+          windowsBack: 2,
+          isAshlar: b.ashlar
+        });
+      });
+
+      // 聖なる泉・水路システム（16の噴水チャネル）
+      const canalGeo = new THREE.BoxGeometry(0.45, 0.15, 24);
+      const canalWater = new THREE.Mesh(canalGeo, materials.water);
+      canalWater.position.set(3.2, 10.1, 4);
+      worldGroup.add(canalWater);
+
+      // 15世紀復元モード用の松明（夜間の幻想的なライティング用）
+      const torchPositions = [
+        { x: -1, y: 12.2, z: 14 },
+        { x: -13, y: 12.6, z: -14 },
+        { x: 7, y: 11.2, z: -8 },
+        { x: -6, y: 12.0, z: -39 },
+        { x: 11, y: 9.8, z: 16 }
+      ];
+      torchPositions.forEach(tp => {
+        const torchGroup = new THREE.Group();
+        torchGroup.position.set(tp.x, tp.y, tp.z);
+
+        const flame = new THREE.Mesh(
+          new THREE.SphereGeometry(0.24, 8, 8),
+          new THREE.MeshBasicMaterial({ color: 0xffaa33 })
+        );
+        const light = new THREE.PointLight(0xff8c1a, 2.2, 24, 1.6);
+        light.position.y = 0.2;
+
+        torchGroup.add(flame, light);
+        torchGroup.visible = false;
+        worldGroup.add(torchGroup);
+        restorationTorches.push({ group: torchGroup, light });
+      });
+    }
+
+    buildBaseTerrain();
+    buildMountainPeaks();
+    buildCloudSea();
+    buildAndenesTerraces();
+    buildIconicMonuments();
+
+    // ==========================================
+    // 5. 天空ドーム・星空・太陽軌道ライティングエンジン
+    // ==========================================
+    // カスタムシェーダーによる動的スカイグラデーション
+    const skyUniforms = {
+      topColor: { value: new THREE.Color(0x1d4ed8) },
+      horizonColor: { value: new THREE.Color(0x93c5fd) },
+      sunDirection: { value: new THREE.Vector3(0.5, 0.5, 0.5) },
+      sunColor: { value: new THREE.Color(0xfff3d6) }
+    };
+
+    const skyGeo = new THREE.SphereGeometry(950, 32, 24);
+    const skyMat = new THREE.ShaderMaterial({
+      uniforms: skyUniforms,
+      side: THREE.BackSide,
+      depthWrite: false,
+      vertexShader: `
+        varying vec3 vWorldPosition;
+        void main() {
+          vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+          vWorldPosition = worldPosition.xyz;
+          gl_Position = projectionMatrix * viewMatrix * worldPosition;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 topColor;
+        uniform vec3 horizonColor;
+        uniform vec3 sunDirection;
+        uniform vec3 sunColor;
+        varying vec3 vWorldPosition;
+        void main() {
+          vec3 dir = normalize(vWorldPosition);
+          float h = clamp(dir.y * 1.4 + 0.08, 0.0, 1.0);
+          vec3 sky = mix(horizonColor, topColor, pow(h, 0.65));
+          float sunAmt = max(dot(dir, normalize(sunDirection)), 0.0);
+          sky += sunColor * pow(sunAmt, 48.0) * 0.65;
+          sky += sunColor * pow(sunAmt, 6.0) * 0.18;
+          gl_FragColor = vec4(sky, 1.0);
+        }
+      `
+    });
+    const skyDome = new THREE.Mesh(skyGeo, skyMat);
+    scene.add(skyDome);
+
+    // 南半球の満天の星空（南十字星・天の川風パーティクル）
+    const starCount = 1800;
+    const starGeo = new THREE.BufferGeometry();
+    const starPos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(Math.random() * 0.92); // 地平線より上
+      const r = 880;
+      starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      starPos[i * 3 + 1] = r * Math.cos(phi);
+      starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    const starMat = new THREE.PointsMaterial({
+      color: 0xffffff,
+      size: 2.2,
+      transparent: true,
+      opacity: 0.0,
+      sizeAttenuation: false
+    });
+    const starField = new THREE.Points(starGeo, starMat);
+    scene.add(starField);
+
+    // 太陽平行光源（シャドウマップ付）＆環境光
+    const sunLight = new THREE.DirectionalLight(0xfff1d6, 1.8);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.width = 2048;
+    sunLight.shadow.mapSize.height = 2048;
+    sunLight.shadow.camera.near = 10;
+    sunLight.shadow.camera.far = 360;
+    const d = 75;
+    sunLight.shadow.camera.left = -d;
+    sunLight.shadow.camera.right = d;
+    sunLight.shadow.camera.top = d;
+    sunLight.shadow.camera.bottom = -d;
+    sunLight.shadow.bias = -0.0005;
+    scene.add(sunLight);
+    scene.add(sunLight.target);
+
+    const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x3b4d2b, 0.55);
+    scene.add(hemiLight);
+
+    // 天文計算ステータス（マチュピチュ緯度: -13.1631°）
+    const LATITUDE_RAD = THREE.MathUtils.degToRad(-13.1631);
+    const SEASON_DECLINATION = {
+      winter: THREE.MathUtils.degToRad(23.44),  // 6月21日（南半球の冬至：太陽は北寄りの空を通る）
+      equinox: THREE.MathUtils.degToRad(0.0),   // 春分・秋分
+      summer: THREE.MathUtils.degToRad(-23.44)  // 12月21日（南半球の夏至）
+    };
+
+    let currentHour = 7.25;
+    let currentSeason = 'winter';
+    let isPlayingTime = false;
+    let mistBoost = 0.0;
+
+    function updateSolarSimulation() {
+      const dec = SEASON_DECLINATION[currentSeason];
+      // 時角 H (12:00 = 0 rad)
+      const hourAngle = THREE.MathUtils.degToRad((currentHour - 12.0) * 15.0);
+
+      // 太陽高度角 sin(alt)
+      const sinAlt = Math.sin(LATITUDE_RAD) * Math.sin(dec) +
+                     Math.cos(LATITUDE_RAD) * Math.cos(dec) * Math.cos(hourAngle);
+      const altRad = Math.asin(THREE.MathUtils.clamp(sinAlt, -1, 1));
+      const altDeg = THREE.MathUtils.radToDeg(altRad);
+
+      // 太陽方位角 Azimuth (北=0°, 東=90°, 南=180°, 西=270°)
+      const cosAz = (Math.sin(dec) - Math.sin(altRad) * Math.sin(LATITUDE_RAD)) /
+                    (Math.cos(altRad) * Math.cos(LATITUDE_RAD) + 1e-6);
+      let azRad = Math.acos(THREE.MathUtils.clamp(cosAz, -1, 1));
+      if (hourAngle > 0) azRad = Math.PI * 2 - azRad;
+      const azDeg = THREE.MathUtils.radToDeg(azRad);
+
+      // UIテキスト更新
+      const minutes = Math.round(currentHour * 60);
+      const hh = Math.floor(minutes / 60);
+      const mm = minutes % 60;
+      document.getElementById('time-display').textContent =
+        `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+      document.getElementById('sun-alt-display').textContent = `${altDeg.toFixed(1)}°`;
+      document.getElementById('sun-az-display').textContent = `${azDeg.toFixed(1)}°`;
+
+      // Three.js 座標系への変換（北=-Z, 東=+X, 南=+Z, 西=-X）
+      const sunDir = new THREE.Vector3(
+        Math.cos(altRad) * Math.sin(azRad),
+        Math.sin(altRad),
+        -Math.cos(altRad) * Math.cos(azRad)
+      ).normalize();
+
+      skyUniforms.sunDirection.value.copy(sunDir);
+
+      const isNight = altDeg < -2.0;
+      if (!isNight) {
+        // 昼間・朝夕の太陽配置
+        const effectiveDir = sunDir.clone();
+        if (effectiveDir.y < 0.05) effectiveDir.y = 0.05;
+        effectiveDir.normalize();
+
+        sunLight.target.position.set(0, 10, 0);
+        sunLight.position.copy(effectiveDir).multiplyScalar(140).add(sunLight.target.position);
+
+        const dayFactor = THREE.MathUtils.clamp((altDeg + 2) / 32, 0, 1);
+        const goldenFactor = 1.0 - THREE.MathUtils.clamp(Math.abs(altDeg - 8) / 14, 0, 1);
+
+        // 太陽光色と強度
+        const noonColor = new THREE.Color(0xfff6e5);
+        const dawnColor = new THREE.Color(0xff8c42);
+        sunLight.color.copy(dawnColor).lerp(noonColor, dayFactor);
+        sunLight.intensity = 0.4 + dayFactor * 1.55;
+
+        // 空とフォグのグラデーション補間
+        const topDay = new THREE.Color(0x1b4d9e);
+        const topDawn = new THREE.Color(0x283559);
+        const horDay = new THREE.Color(0x9bc4e8);
+        const horDawn = new THREE.Color(0xf4a261);
+
+        skyUniforms.topColor.value.copy(topDawn).lerp(topDay, dayFactor);
+        skyUniforms.horizonColor.value.copy(horDawn).lerp(horDay, dayFactor);
+        skyUniforms.sunColor.value.copy(sunLight.color);
+
+        const fogCol = skyUniforms.horizonColor.value.clone().lerp(new THREE.Color(0xdbeafe), mistBoost * 0.5);
+        scene.fog.color.copy(fogCol);
+        scene.fog.density = 0.0017 + mistBoost * 0.0016 + goldenFactor * 0.0004;
+
+        hemiLight.intensity = 0.28 + dayFactor * 0.45;
+        hemiLight.color.copy(skyUniforms.horizonColor.value);
+        starMat.opacity = THREE.MathUtils.clamp((-altDeg + 4) / 8, 0, 0.3);
+      } else {
+        // 夜間（月光ライティング＆満天の星空）
+        sunLight.position.set(-70, 95, -60);
+        sunLight.color.set(0x7aa2f7);
+        sunLight.intensity = 0.42;
+
+        skyUniforms.topColor.value.set(0x040711);
+        skyUniforms.horizonColor.value.set(0x0f1b33);
+        skyUniforms.sunColor.value.set(0x3b5998);
+
+        scene.fog.color.set(0x0a1122);
+        scene.fog.density = 0.0021;
+
+        hemiLight.intensity = 0.24;
+        hemiLight.color.set(0x3b5998);
+        starMat.opacity = 0.95;
+      }
+
+      // 太陽の神殿「冬至の朝日ビーム」可視性判定
+      if (solsticeLightBeam) {
+        const isSolsticeMorning = (currentSeason === 'winter' && currentHour >= 6.5 && currentHour <= 8.2);
+        solsticeLightBeam.visible = isSolsticeMorning;
+        if (isSolsticeMorning) {
+          const peak = 1.0 - Math.abs(currentHour - 7.25) / 0.95;
+          solsticeLightBeam.material.opacity = THREE.MathUtils.clamp(peak * 0.55, 0.1, 0.55);
+        }
+      }
+
+      // 松明の点灯制御（夜間または15世紀復元モードの夕暮れ以降）
+      const showTorches = isNight || (isRestoredEra && (currentHour < 6.5 || currentHour > 17.5));
+      restorationTorches.forEach(t => {
+        t.group.visible = showTorches;
+      });
+
+      // 雲海の透明度更新
+      cloudLayers.forEach(c => {
+        c.mesh.material.opacity = THREE.MathUtils.clamp(c.baseOpacity + mistBoost * 0.25, 0.15, 0.85);
+      });
+    }
+
+    // ==========================================
+    // 6. カメラ制御（鳥瞰オービット / 地上ウォークスルー）
+    // ==========================================
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.maxPolarAngle = Math.PI * 0.485;
+    controls.minDistance = 4;
+    controls.maxDistance = 190;
+    controls.target.set(-4, 12, -2);
+
+    let navMode = 'orbit'; // 'orbit' | 'walk'
+    let camAnim = null;
+
+    function flyCameraTo(targetPos, camPos, duration = 1.2) {
+      camAnim = {
+        startCam: camera.position.clone(),
+        endCam: camPos.clone(),
+        startTarget: controls.target.clone(),
+        endTarget: targetPos.clone(),
+        progress: 0,
+        duration
+      };
+    }
+
+    // 地上ウォークスルー用状態変数
+    const walkState = {
+      pos: new THREE.Vector3(-4, 13.5, 4),
+      yaw: Math.PI,
+      pitch: -0.05,
+      keys: {},
+      joyX: 0,
+      joyY: 0,
+      lookTouchId: null,
+      lastLookX: 0,
+      lastLookY: 0,
+      isMouseLooking: false
+    };
+
+    function setNavMode(mode) {
+      navMode = mode;
+      const btnOrbit = document.getElementById('btn-mode-orbit');
+      const btnWalk = document.getElementById('btn-mode-walk');
+      const walkHud = document.getElementById('walk-hud');
+      const joyZone = document.getElementById('joystick-zone');
+
+      if (mode === 'orbit') {
+        btnOrbit.classList.add('active');
+        btnWalk.classList.remove('active');
+        walkHud.classList.add('hidden');
+        joyZone.style.display = 'none';
+        controls.enabled = true;
+        // 現在の視点前方へターゲットを再設定
+        const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+        controls.target.copy(camera.position).add(forward.multiplyScalar(18));
+      } else {
+        btnWalk.classList.add('active');
+        btnOrbit.classList.remove('active');
+        walkHud.classList.remove('hidden');
+        joyZone.style.display = 'block';
+        controls.enabled = false;
+        camAnim = null;
+
+        // 現在のカメラ位置を地上アイレベルに接地
+        const groundY = getTerrainHeight(camera.position.x, camera.position.z);
+        walkState.pos.set(
+          THREE.MathUtils.clamp(camera.position.x, -42, 34),
+          Math.max(groundY, 9.5) + 1.75,
+          THREE.MathUtils.clamp(camera.position.z, -44, 42)
+        );
+        const euler = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ');
+        walkState.yaw = euler.y;
+        walkState.pitch = THREE.MathUtils.clamp(euler.x, -0.75, 0.75);
+      }
+    }
+
+    // PCキーボード移動リスナー
+    window.addEventListener('keydown', e => { walkState.keys[e.code] = true; });
+    window.addEventListener('keyup', e => { walkState.keys[e.code] = false; });
+
+    // PCマウスドラッグ視点回転（地上モード時）
+    renderer.domElement.addEventListener('mousedown', e => {
+      if (navMode !== 'walk') return;
+      walkState.isMouseLooking = true;
+      walkState.lastLookX = e.clientX;
+      walkState.lastLookY = e.clientY;
+    });
+    window.addEventListener('mousemove', e => {
+      if (navMode !== 'walk' || !walkState.isMouseLooking) return;
+      const dx = e.clientX - walkState.lastLookX;
+      const dy = e.clientY - walkState.lastLookY;
+      walkState.lastLookX = e.clientX;
+      walkState.lastLookY = e.clientY;
+      walkState.yaw -= dx * 0.0035;
+      walkState.pitch = THREE.MathUtils.clamp(walkState.pitch - dy * 0.0035, -0.8, 0.8);
+    });
+    window.addEventListener('mouseup', () => { walkState.isMouseLooking = false; });
+
+    // スマホ・iPad タッチ視点回転（地上モード時）
+    renderer.domElement.addEventListener('touchstart', e => {
+      if (navMode !== 'walk') return;
+      for (const t of e.changedTouches) {
+        if (walkState.lookTouchId === null) {
+          walkState.lookTouchId = t.identifier;
+          walkState.lastLookX = t.clientX;
+          walkState.lastLookY = t.clientY;
+        }
+      }
+    }, { passive: true });
+
+    renderer.domElement.addEventListener('touchmove', e => {
+      if (navMode !== 'walk') return;
+      for (const t of e.changedTouches) {
+        if (t.identifier === walkState.lookTouchId) {
+          const dx = t.clientX - walkState.lastLookX;
+          const dy = t.clientY - walkState.lastLookY;
+          walkState.lastLookX = t.clientX;
+          walkState.lastLookY = t.clientY;
+          walkState.yaw -= dx * 0.0045;
+          walkState.pitch = THREE.MathUtils.clamp(walkState.pitch - dy * 0.0045, -0.8, 0.8);
+        }
+      }
+    }, { passive: true });
+
+    renderer.domElement.addEventListener('touchend', e => {
+      for (const t of e.changedTouches) {
+        if (t.identifier === walkState.lookTouchId) {
+          walkState.lookTouchId = null;
+        }
+      }
+    });
+
+    // 左下バーチャルジョイスティック制御
+    const joyZone = document.getElementById('joystick-zone');
+    const joyKnob = document.getElementById('joystick-knob');
+    let joyTouchId = null;
+
+    function updateJoystick(clientX, clientY) {
+      const rect = joyZone.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const maxR = rect.width / 2 - 18;
+      let dx = clientX - cx;
+      let dy = clientY - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxR) {
+        dx = (dx / dist) * maxR;
+        dy = (dy / dist) * maxR;
+      }
+      joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+      walkState.joyX = dx / maxR;
+      walkState.joyY = dy / maxR;
+    }
+
+    joyZone.addEventListener('touchstart', e => {
+      e.stopPropagation();
+      const t = e.changedTouches[0];
+      joyTouchId = t.identifier;
+      updateJoystick(t.clientX, t.clientY);
+    }, { passive: true });
+
+    joyZone.addEventListener('touchmove', e => {
+      e.stopPropagation();
+      for (const t of e.changedTouches) {
+        if (t.identifier === joyTouchId) {
+          updateJoystick(t.clientX, t.clientY);
+        }
+      }
+    }, { passive: true });
+
+    joyZone.addEventListener('touchend', e => {
+      for (const t of e.changedTouches) {
+        if (t.identifier === joyTouchId) {
+          joyTouchId = null;
+          joyKnob.style.transform = 'translate(0px, 0px)';
+          walkState.joyX = 0;
+          walkState.joyY = 0;
+        }
+      }
+    });
+
+    function updateWalkMovement(dt) {
+      let forwardInput = -walkState.joyY;
+      let rightInput = walkState.joyX;
+
+      if (walkState.keys['KeyW'] || walkState.keys['ArrowUp']) forwardInput += 1;
+      if (walkState.keys['KeyS'] || walkState.keys['ArrowDown']) forwardInput -= 1;
+      if (walkState.keys['KeyD'] || walkState.keys['ArrowRight']) rightInput += 1;
+      if (walkState.keys['KeyA'] || walkState.keys['ArrowLeft']) rightInput -= 1;
+
+      const speed = 11.0 * dt;
+      const forwardVec = new THREE.Vector3(-Math.sin(walkState.yaw), 0, -Math.cos(walkState.yaw));
+      const rightVec = new THREE.Vector3(Math.cos(walkState.yaw), 0, -Math.sin(walkState.yaw));
+
+      walkState.pos.addScaledVector(forwardVec, forwardInput * speed);
+      walkState.pos.addScaledVector(rightVec, rightInput * speed);
+
+      // 遺跡エリア外への転落防止クランプ
+      walkState.pos.x = THREE.MathUtils.clamp(walkState.pos.x, -42, 34);
+      walkState.pos.z = THREE.MathUtils.clamp(walkState.pos.z, -44, 42);
+
+      const groundY = getTerrainHeight(walkState.pos.x, walkState.pos.z);
+      const targetEyeY = Math.max(groundY, 9.6) + 1.75;
+      walkState.pos.y = THREE.MathUtils.lerp(walkState.pos.y, targetEyeY, 0.18);
+
+      camera.position.copy(walkState.pos);
+      const euler = new THREE.Euler(walkState.pitch, walkState.yaw, 0, 'YXZ');
+      camera.quaternion.setFromEuler(euler);
+    }
+
+    // ==========================================
+    // 7. 3D空間上のインタラクティブピン＆UI連携
+    // ==========================================
+    const markersLayer = document.getElementById('markers-layer');
+    const spotButtonsContainer = document.getElementById('spot-buttons-container');
+    const markerElements = [];
+    let showPins = true;
+    let selectedSpotId = null;
+
+    function selectSpot(spot) {
+      selectedSpotId = spot.id;
+
+      // 下部バーのアクティブ表示更新
+      document.querySelectorAll('.spot-btn').forEach(b => b.classList.remove('active'));
+      const activeBtn = document.getElementById(`spot-btn-${spot.id}`);
+      if (activeBtn) {
+        activeBtn.classList.add('active');
+        activeBtn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+      }
+
+      // 解説カードの内容更新と表示
+      document.getElementById('info-badge').textContent = spot.category;
+      document.getElementById('info-title').textContent = `${spot.number}. ${spot.name}`;
+      document.getElementById('info-quechua').textContent = spot.enName;
+      document.getElementById('info-desc').textContent = spot.desc;
+      document.getElementById('info-astro').textContent = spot.astro;
+
+      const card = document.getElementById('info-card');
+      card.classList.remove('translate-y-6', 'opacity-0', 'pointer-events-none');
+
+      // カメラ移動
+      const target = new THREE.Vector3(spot.pos.x, spot.pos.y, spot.pos.z);
+      const camDest = new THREE.Vector3(
+        spot.pos.x + spot.camOffset.x,
+        spot.pos.y + spot.camOffset.y,
+        spot.pos.z + spot.camOffset.z
+      );
+
+      if (navMode === 'walk') {
+        // 地上モードの場合は対象スポットの目の前へテレポート
+        walkState.pos.set(spot.pos.x + 3.5, Math.max(getTerrainHeight(spot.pos.x + 3.5, spot.pos.z + 3.5), 9.8) + 1.75, spot.pos.z + 3.5);
+        const dir = target.clone().sub(walkState.pos).normalize();
+        walkState.yaw = Math.atan2(-dir.x, -dir.z);
+        walkState.pitch = -0.05;
+      } else {
+        flyCameraTo(target, camDest, 1.25);
+      }
+    }
+
+    // 8スポットのUIボタン＆3Dピン生成
+    SPOTS.forEach(spot => {
+      // 下部ナビボタン
+      const btn = document.createElement('button');
+      btn.id = `spot-btn-${spot.id}`;
+      btn.className = 'spot-btn glass-btn shrink-0 rounded-xl px-3 py-2 text-xs font-medium flex items-center gap-1.5';
+      btn.innerHTML = `<span class="w-4 h-4 rounded-full bg-amber-500/30 text-amber-300 text-[10px] font-bold flex items-center justify-center">${spot.number}</span><span>${spot.name}</span>`;
+      btn.addEventListener('click', () => selectSpot(spot));
+      spotButtonsContainer.appendChild(btn);
+
+      // 3D空間上のピンHTML要素
+      const pin = document.createElement('div');
+      pin.className = 'hotspot-marker flex flex-col items-center';
+      pin.innerHTML = `
+        <div class="glass-panel rounded-full px-2.5 py-1 flex items-center gap-1.5 border border-amber-400/50 shadow-lg">
+          <span class="w-4 h-4 rounded-full bg-amber-500 text-slate-950 text-[10px] font-bold flex items-center justify-center hotspot-pulse">${spot.number}</span>
+          <span class="text-[11px] font-bold text-white whitespace-nowrap">${spot.name}</span>
+        </div>
+        <div class="w-0.5 h-3 bg-gradient-to-b from-amber-400 to-transparent"></div>
+      `;
+      pin.addEventListener('click', e => {
+        e.stopPropagation();
+        selectSpot(spot);
+      });
+      markersLayer.appendChild(pin);
+
+      markerElements.push({
+        el: pin,
+        worldPos: new THREE.Vector3(spot.pos.x, spot.pos.y + 2.4, spot.pos.z)
+      });
+    });
+
+    function updateMarkersProjection() {
+      if (!showPins) {
+        markersLayer.style.display = 'none';
+        return;
+      }
+      markersLayer.style.display = 'block';
+
+      const halfW = window.innerWidth / 2;
+      const halfH = window.innerHeight / 2;
+      const tempV = new THREE.Vector3();
+
+      markerElements.forEach(m => {
+        tempV.copy(m.worldPos);
+        const dist = camera.position.distanceTo(tempV);
+        tempV.project(camera);
+
+        // カメラ後方または遠すぎる場合は非表示
+        if (tempV.z > 1 || dist > 165) {
+          m.el.style.opacity = '0';
+          m.el.style.pointerEvents = 'none';
+        } else {
+          const sx = (tempV.x * halfW) + halfW;
+          const sy = -(tempV.y * halfH) + halfH;
+          m.el.style.left = `${sx}px`;
+          m.el.style.top = `${sy}px`;
+          m.el.style.opacity = '1';
+          m.el.style.pointerEvents = 'auto';
+        }
+      });
+    }
+
+    // ==========================================
+    // 8. UIイベントハンドラー設定
+    // ==========================================
+    // 全景俯瞰ボタン
+    document.getElementById('btn-overview').addEventListener('click', () => {
+      selectedSpotId = null;
+      document.querySelectorAll('.spot-btn').forEach(b => b.classList.remove('active'));
+      document.getElementById('btn-overview').classList.add('active');
+      document.getElementById('info-card').classList.add('translate-y-6', 'opacity-0', 'pointer-events-none');
+      if (navMode === 'walk') setNavMode('orbit');
+      flyCameraTo(new THREE.Vector3(-4, 12, -2), new THREE.Vector3(-56, 61, 56), 1.3);
+    });
+
+    // 解説カード閉じるボタン
+    document.getElementById('btn-close-info').addEventListener('click', () => {
+      document.getElementById('info-card').classList.add('translate-y-6', 'opacity-0', 'pointer-events-none');
+    });
+
+    // 鳥瞰 / 地上ウォークスルー切替
+    document.getElementById('btn-mode-orbit').addEventListener('click', () => setNavMode('orbit'));
+    document.getElementById('btn-mode-walk').addEventListener('click', () => setNavMode('walk'));
+
+    // 15世紀インカ最盛期 復元モードトグル
+    document.getElementById('btn-era-toggle').addEventListener('click', () => {
+      isRestoredEra = !isRestoredEra;
+      const btn = document.getElementById('btn-era-toggle');
+      const dot = document.getElementById('era-dot');
+      const label = document.getElementById('era-label');
+
+      if (isRestoredEra) {
+        btn.classList.add('active');
+        dot.classList.replace('bg-slate-400', 'bg-emerald-300');
+        label.textContent = '15世紀復元';
+        materials.ashlarWall.map = plasterTex;
+        materials.ashlarWall.needsUpdate = true;
+      } else {
+        btn.classList.remove('active');
+        dot.classList.replace('bg-emerald-300', 'bg-slate-400');
+        label.textContent = '現在遺跡';
+        materials.ashlarWall.map = ashlarTex;
+        materials.ashlarWall.needsUpdate = true;
+      }
+
+      restorationRoofs.forEach(r => { r.visible = isRestoredEra; });
+      updateSolarSimulation();
+    });
+
+    // マーカーピン表示切替
+    document.getElementById('btn-pins-toggle').addEventListener('click', function () {
+      showPins = !showPins;
+      this.classList.toggle('active', showPins);
+    });
+
+    // 太陽パネル開閉
+    const solarPanel = document.getElementById('solar-panel');
+    document.getElementById('btn-toggle-solar').addEventListener('click', function () {
+      const hidden = solarPanel.classList.toggle('hidden');
+      this.classList.toggle('active', !hidden);
+    });
+    document.getElementById('btn-close-solar').addEventListener('click', () => {
+      solarPanel.classList.add('hidden');
+      document.getElementById('btn-toggle-solar').classList.remove('active');
+    });
+
+    // 時刻スライダー＆タイムラプス再生
+    const timeSlider = document.getElementById('time-slider');
+    timeSlider.addEventListener('input', e => {
+      currentHour = parseFloat(e.target.value);
+      mistBoost = 0;
+      document.querySelectorAll('.preset-btn').forEach(b => b.classList.remove('active'));
+      updateSolarSimulation();
+    });
+
+    document.getElementById('btn-play-time').addEventListener('click', () => {
+      isPlayingTime = !isPlayingTime;
+      document.getElementById('icon-play').classList.toggle('hidden', isPlayingTime);
+      document.getElementById('icon-pause').classList.toggle('hidden', !isPlayingTime);
+    });
+
+    // 季節セレクター
+    document.querySelectorAll('.season-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.season-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentSeason = btn.dataset.season;
+        updateSolarSimulation();
+      });
+    });
+
+    // 情景プリセットボタン
+    const PRESETS = {
+      solstice_dawn: { hour: 7.25, season: 'winter', mist: 0.15 },
+      morning_mist:  { hour: 8 + 20 / 60, season: 'equinox', mist: 0.95 },
+      noon_panorama: { hour: 12 + 10 / 60, season: 'summer', mist: 0.0 },
+      golden_hour:   { hour: 17 + 25 / 60, season: 'equinox', mist: 0.25 },
+      starry_night:  { hour: 22.5, season: 'winter', mist: 0.1 }
+    };
+
+    document.querySelectorAll('.preset-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.preset-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+
+        const p = PRESETS[btn.dataset.preset];
+        currentHour = p.hour;
+        currentSeason = p.season;
+        mistBoost = p.mist;
+        timeSlider.value = currentHour;
+
+        document.querySelectorAll('.season-btn').forEach(sb => {
+          sb.classList.toggle('active', sb.dataset.season === currentSeason);
+        });
+
+        updateSolarSimulation();
+      });
+    });
+
+    // リサイズ対応
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // ==========================================
+    // 9. メインアニメーションループ
+    // ==========================================
+    const clock = new THREE.Clock();
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.1);
+      const elapsed = clock.elapsedTime;
+
+      // 雲海レイヤーのゆっくりとした流動
+      cloudLayers.forEach((c, idx) => {
+        c.tex.offset.x += c.speedX * (idx % 2 === 0 ? 1 : -0.7);
+        c.tex.offset.y += c.speedZ;
+      });
+
+      // 松明の炎の揺らぎ
+      if (restorationTorches.length > 0 && restorationTorches[0].group.visible) {
+        restorationTorches.forEach((t, i) => {
+          t.light.intensity = 2.0 + Math.sin(elapsed * 12 + i * 2.1) * 0.45;
+        });
+      }
+
+      // タイムラプス自動再生
+      if (isPlayingTime) {
+        currentHour += dt * 0.85;
+        if (currentHour >= 24) currentHour -= 24;
+        timeSlider.value = currentHour;
+        updateSolarSimulation();
+      }
+
+      // カメラ補間アニメーション（イージング）
+      if (camAnim && navMode === 'orbit') {
+        camAnim.progress += dt / camAnim.duration;
+        const t = Math.min(camAnim.progress, 1);
+        const ease = 1 - Math.pow(1 - t, 3); // cubic ease-out
+
+        camera.position.lerpVectors(camAnim.startCam, camAnim.endCam, ease);
+        controls.target.lerpVectors(camAnim.startTarget, camAnim.endTarget, ease);
+
+        if (t >= 1) camAnim = null;
+      }
+
+      if (navMode === 'orbit') {
+        controls.update();
+      } else {
+        updateWalkMovement(dt);
+      }
+
+      camera.updateMatrixWorld();
+      updateMarkersProjection();
+      renderer.render(scene, camera);
+    }
+
+    const mainControls = document.getElementById('main-controls');
+    const updatePanelPosition = () => {
+      document.body.style.setProperty('--controls-bottom', `${Math.ceil(mainControls.getBoundingClientRect().bottom) + 8}px`);
+    };
+    new ResizeObserver(updatePanelPosition).observe(mainControls);
+    updatePanelPosition();
+
+    // 起動処理
+    function startSimulation() {
+      mistBoost = PRESETS.solstice_dawn.mist;
+      updateSolarSimulation();
+      animate();
+      const loader = document.getElementById('loading-screen');
+      setTimeout(() => {
+        loader.style.opacity = '0';
+        setTimeout(() => loader.remove(), 700);
+      }, 350);
+    }
+    startSimulation();
+  </script>
+</body>
+</html>

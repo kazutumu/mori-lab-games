@@ -1,0 +1,652 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <meta name="pillowfort:mobile-ready">
+  <title>時を刻む魔導紀行</title>
+  <script src="https://www.gstatic.com/pillowfort/storage/v1.js" crossorigin="anonymous"></script><script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/",
+      "@dimforge/rapier3d-compat": "https://cdn.jsdelivr.net/npm/@dimforge/rapier3d-compat@0.21.0/dist/rapier.mjs"
+    }
+  }
+  </script>
+  <script src="https://www.gstatic.com/pillowfort/touch-gamepad/v1.js" crossorigin="anonymous"></script>
+  <style>
+    @font-face {
+      font-family: 'StoryDisplay';
+      src: url('assets/fonts/Spectral-Bold.ttf') format('truetype');
+      font-weight: 700;
+      font-style: normal;
+    }
+    @font-face {
+      font-family: 'StoryBody';
+      src: url('assets/fonts/VarelaRound-Regular.ttf') format('truetype');
+      font-weight: 400;
+      font-style: normal;
+    }
+
+    :root {
+      --font-display: 'StoryDisplay', "Hiragino Mincho ProN", "Yu Mincho", "IPA Pゴシック", "IPAPGothic", serif;
+      --font-ui: 'StoryBody', "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "IPA Pゴシック", "IPAPGothic", "Meiryo", sans-serif;
+      --parchment-bg: rgba(34, 24, 18, 0.80);
+      --parchment-border: rgba(235, 198, 120, 0.65);
+      --gold: #f5c96b;
+      --cyan: #57e6ff;
+      --hp-red: #f05a5b;
+      --rune-blue: #46d8ff;
+      --text-main: #fff8ea;
+      --text-muted: #dfcfb3;
+    }
+
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100dvh;
+      overflow: hidden;
+      background: #1b1622;
+      font-family: var(--font-ui);
+      color: var(--text-main);
+    }
+
+    #game-root {
+      position: relative;
+      width: 100vw;
+      height: 100dvh;
+      overflow: hidden;
+    }
+
+    #game-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+      outline: none;
+    }
+
+    #hud-layer {
+      position: absolute;
+      inset: 0;
+      padding: clamp(10px, 2vw, 20px);
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      z-index: 10;
+    }
+
+    .hud-top {
+      display: grid;
+      grid-template-columns: minmax(190px, 1fr) auto minmax(120px, 1fr);
+      align-items: start;
+      gap: 12px;
+      width: 100%;
+    }
+
+    .hud-panel {
+      background: var(--parchment-bg);
+      border: 1.5px solid var(--parchment-border);
+      border-radius: 14px;
+      padding: 10px 14px;
+      box-shadow: 0 6px 20px rgba(10, 6, 4, 0.45), inset 0 1px 0 rgba(255, 240, 200, 0.16);
+      backdrop-filter: blur(6px);
+    }
+
+    .stats-card {
+      justify-self: start;
+      min-width: 210px;
+      max-width: 280px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .stat-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 700;
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+    }
+
+    .stat-label {
+      width: 44px;
+      flex-shrink: 0;
+      color: var(--text-muted);
+      font-size: 12px;
+    }
+
+    .bar-track {
+      flex: 1;
+      height: 11px;
+      background: rgba(12, 9, 8, 0.78);
+      border: 1px solid rgba(255, 226, 165, 0.35);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.15s ease-out;
+    }
+
+    .bar-hp { background: linear-gradient(90deg, #d63c46, #ff7a6b); }
+    .bar-rune { background: linear-gradient(90deg, #1b9ad6, #6ef3ff); }
+
+    .stat-val {
+      min-width: 54px;
+      text-align: right;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .fragments-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 2px;
+      border-top: 1px solid rgba(255, 224, 160, 0.18);
+      font-size: 13px;
+    }
+
+    .frag-dots {
+      display: flex;
+      gap: 5px;
+      align-items: center;
+    }
+
+    .frag-pip {
+      width: 14px;
+      height: 16px;
+      border-radius: 3px;
+      border: 1.5px solid rgba(245, 201, 107, 0.55);
+      background: rgba(20, 18, 28, 0.7);
+      transform: rotate(8deg);
+      transition: all 0.3s ease;
+    }
+
+    .frag-pip.collected {
+      background: linear-gradient(135deg, #57e6ff, #ffe084);
+      border-color: #fff6d2;
+      box-shadow: 0 0 10px rgba(87, 230, 255, 0.85);
+    }
+
+    .center-banner {
+      justify-self: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      text-align: center;
+      max-width: min(420px, 50vw);
+    }
+
+    .era-pill {
+      pointer-events: auto;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 16px;
+      border-radius: 999px;
+      border: 1.5px solid var(--gold);
+      background: linear-gradient(180deg, rgba(48, 35, 25, 0.92), rgba(26, 19, 15, 0.92));
+      color: var(--text-main);
+      font-family: var(--font-ui);
+      font-size: 14px;
+      font-weight: 700;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+      transition: transform 0.14s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+    }
+
+    .era-pill:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(87, 230, 255, 0.3); }
+    .era-pill:active { transform: scale(0.97); }
+    .era-pill.present { border-color: #ffe07d; }
+    .era-pill.past { border-color: #d685ff; }
+
+    .era-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #ffe07d;
+      box-shadow: 0 0 8px #ffe07d;
+    }
+    .era-pill.past .era-dot {
+      background: #c77dff;
+      box-shadow: 0 0 8px #c77dff;
+    }
+
+    .objective-chip {
+      background: rgba(24, 18, 16, 0.78);
+      border: 1px solid rgba(235, 198, 120, 0.35);
+      border-radius: 10px;
+      padding: 4px 12px;
+      font-size: 12px;
+      color: var(--text-main);
+      text-shadow: 0 1px 3px rgba(0,0,0,0.85);
+      white-space: normal;
+      line-height: 1.35;
+    }
+
+    .hud-actions {
+      justify-self: end;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    .icon-btn {
+      pointer-events: auto;
+      cursor: pointer;
+      background: var(--parchment-bg);
+      border: 1.5px solid var(--parchment-border);
+      color: var(--text-main);
+      border-radius: 10px;
+      padding: 8px 12px;
+      font-family: var(--font-ui);
+      font-size: 12px;
+      font-weight: 700;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+      transition: transform 0.12s ease, background 0.15s ease;
+    }
+    .icon-btn:hover { background: rgba(66, 48, 34, 0.9); transform: translateY(-1px); }
+
+    .hud-bottom {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+
+    .toast-banner {
+      background: linear-gradient(90deg, rgba(28, 22, 34, 0.9), rgba(46, 34, 24, 0.9));
+      border: 1.5px solid var(--cyan);
+      border-radius: 12px;
+      padding: 8px 18px;
+      font-size: 14px;
+      font-weight: 700;
+      color: #fffbe8;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.55), 0 0 14px rgba(87, 230, 255, 0.25);
+      opacity: 0;
+      transform: translateY(8px);
+      transition: opacity 0.25s ease, transform 0.25s ease;
+      text-align: center;
+      max-width: min(520px, 88vw);
+    }
+
+    .toast-banner.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .prompt-pill {
+      pointer-events: auto;
+      cursor: pointer;
+      background: rgba(20, 26, 36, 0.88);
+      border: 1.5px solid var(--cyan);
+      color: #dffaff;
+      border-radius: 999px;
+      padding: 7px 16px;
+      font-size: 13px;
+      font-weight: 700;
+      box-shadow: 0 0 16px rgba(87, 230, 255, 0.35);
+      display: none;
+    }
+    .prompt-pill.visible { display: inline-flex; align-items: center; gap: 8px; }
+
+    .controls-bar {
+      background: rgba(22, 16, 13, 0.72);
+      border: 1px solid rgba(235, 198, 120, 0.32);
+      border-radius: 10px;
+      padding: 5px 14px;
+      font-size: 12px;
+      color: var(--text-muted);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 10px;
+      text-shadow: 0 1px 2px rgba(0,0,0,0.8);
+    }
+
+    .key-tag {
+      display: inline-block;
+      padding: 1px 6px;
+      margin-right: 4px;
+      border-radius: 5px;
+      background: rgba(245, 201, 107, 0.2);
+      border: 1px solid rgba(245, 201, 107, 0.55);
+      color: var(--gold);
+      font-weight: 700;
+      font-size: 11px;
+    }
+
+    /* Overlay Screens (Title, Game Over, Victory) */
+    .screen-overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      z-index: 30;
+      background: radial-gradient(circle at center, rgba(22, 16, 26, 0.12) 0%, rgba(16, 12, 20, 0.42) 100%);
+      pointer-events: auto;
+    }
+
+    .screen-overlay.hidden {
+      display: none;
+      pointer-events: none;
+    }
+
+    .storybook-card {
+      width: min(560px, 92vw);
+      background: linear-gradient(165deg, rgba(44, 31, 23, 0.92), rgba(26, 19, 25, 0.94));
+      border: 2px solid var(--gold);
+      border-radius: 22px;
+      padding: clamp(20px, 4vw, 34px);
+      text-align: center;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65), inset 0 0 24px rgba(245, 201, 107, 0.12);
+      position: relative;
+    }
+
+    .storybook-kicker {
+      display: inline-block;
+      font-size: 12px;
+      letter-spacing: 0.14em;
+      color: var(--cyan);
+      border: 1px solid rgba(87, 230, 255, 0.45);
+      border-radius: 999px;
+      padding: 3px 12px;
+      margin-bottom: 10px;
+      background: rgba(14, 34, 46, 0.6);
+    }
+
+    .storybook-title {
+      margin: 0 0 8px;
+      font-family: var(--font-display);
+      font-size: clamp(28px, 5vw, 44px);
+      line-height: 1.2;
+      color: #fff6dc;
+      text-shadow: 0 3px 10px rgba(0, 0, 0, 0.75), 0 0 24px rgba(245, 201, 107, 0.35);
+    }
+
+    .storybook-sub {
+      margin: 0 0 18px;
+      font-size: clamp(13px, 2vw, 15px);
+      line-height: 1.6;
+      color: var(--text-muted);
+    }
+
+    .guide-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      margin: 0 0 20px;
+      text-align: left;
+    }
+
+    .guide-item {
+      background: rgba(16, 13, 18, 0.55);
+      border: 1px solid rgba(235, 198, 120, 0.28);
+      border-radius: 10px;
+      padding: 8px 10px;
+      font-size: 12px;
+      line-height: 1.4;
+    }
+
+    .guide-item strong {
+      display: block;
+      color: var(--gold);
+      margin-bottom: 2px;
+      font-size: 12.5px;
+    }
+
+    .cta-row {
+      display: flex;
+      gap: 12px;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+
+    .cta-btn {
+      cursor: pointer;
+      border: 2px solid #fff0be;
+      border-radius: 999px;
+      padding: 12px 30px;
+      font-family: var(--font-ui);
+      font-size: 16px;
+      font-weight: 800;
+      color: #24160c;
+      background: linear-gradient(180deg, #ffe28a 0%, #e5a93c 100%);
+      box-shadow: 0 6px 20px rgba(229, 169, 60, 0.45);
+      transition: transform 0.14s ease, filter 0.14s ease;
+    }
+
+    .cta-btn:hover { transform: translateY(-2px); filter: brightness(1.06); }
+    .cta-btn:active { transform: scale(0.97); }
+
+    .cta-btn.secondary {
+      background: rgba(34, 29, 42, 0.9);
+      color: #fff6dc;
+      border-color: var(--parchment-border);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+    }
+
+    /* Floating damage & world labels */
+    #fx-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+      z-index: 8;
+    }
+
+    .dmg-pop {
+      position: absolute;
+      font-weight: 800;
+      font-size: 18px;
+      text-shadow: 0 2px 4px rgba(0,0,0,0.9);
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      white-space: nowrap;
+    }
+
+    .enemy-hp-wrap {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      pointer-events: none;
+    }
+
+    .enemy-hp-name {
+      font-size: 11px;
+      font-weight: 700;
+      color: #fff6dc;
+      text-shadow: 0 1px 3px rgba(0,0,0,0.95);
+      white-space: nowrap;
+    }
+
+    .enemy-hp-track {
+      width: 66px;
+      height: 6px;
+      background: rgba(16, 12, 18, 0.85);
+      border: 1px solid rgba(255, 224, 160, 0.55);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .enemy-hp-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #e04658, #ff9966);
+    }
+
+    @media (max-width: 820px) {
+      .hud-top {
+        grid-template-columns: 1fr auto;
+        grid-template-rows: auto auto;
+      }
+      .center-banner {
+        grid-column: 1 / -1;
+        order: 3;
+        max-width: 96vw;
+      }
+      .stats-card { min-width: 175px; padding: 8px 10px; }
+      .controls-bar { display: none; }
+      .guide-grid { grid-template-columns: 1fr; }
+    }
+
+    @media (max-height: 520px) {
+      .screen-overlay { padding: 10px; }
+      .storybook-card {
+        padding: 14px 18px;
+        max-height: calc(100dvh - 20px);
+        overflow-y: auto;
+      }
+      .storybook-kicker { display: none; }
+      .storybook-title { font-size: 24px; margin-bottom: 4px; }
+      .storybook-sub { font-size: 12px; margin-bottom: 10px; line-height: 1.4; }
+      .guide-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px; }
+      .guide-item { padding: 6px 8px; font-size: 11px; line-height: 1.3; }
+      .guide-item strong { font-size: 11.5px; }
+      .cta-btn { padding: 8px 24px; font-size: 14px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="game-root">
+    <canvas id="game-canvas"></canvas>
+    <div id="fx-layer"></div>
+
+    <div id="hud-layer" style="display: none;">
+      <div class="hud-top">
+        <div class="hud-panel stats-card">
+          <div class="stat-row">
+            <span class="stat-label">体力</span>
+            <div class="bar-track"><div id="hp-fill" class="bar-fill bar-hp" style="width:100%"></div></div>
+            <span id="hp-text" class="stat-val">100/100</span>
+          </div>
+          <div class="stat-row">
+            <span class="stat-label">魔力</span>
+            <div class="bar-track"><div id="rune-fill" class="bar-fill bar-rune" style="width:100%"></div></div>
+            <span id="rune-text" class="stat-val">100</span>
+          </div>
+          <div class="fragments-row">
+            <span>時の石版 <strong id="frag-count" style="color: var(--gold);">0 / 5</strong></span>
+            <div id="frag-dots" class="frag-dots">
+              <span class="frag-pip"></span>
+              <span class="frag-pip"></span>
+              <span class="frag-pip"></span>
+              <span class="frag-pip"></span>
+              <span class="frag-pip"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="center-banner">
+          <button id="era-toggle-btn" class="era-pill present" title="クリックまたはQキーで時代を切り替える">
+            <span class="era-dot"></span>
+            <span id="era-label">現在：再生の時代</span>
+            <span style="font-size: 11px; color: var(--gold); opacity: 0.9;">[Q]</span>
+          </button>
+          <div id="objective-text" class="objective-chip">始まりの聖域 ― 時の祭壇と石版を探そう</div>
+        </div>
+
+        <div class="hud-actions">
+          <button id="mute-btn" class="icon-btn">音声 ON</button>
+          <button id="cam-reset-btn" class="icon-btn">視点戻す</button>
+        </div>
+      </div>
+
+      <div class="hud-bottom">
+        <div id="toast-banner" class="toast-banner"></div>
+        <button id="interact-prompt" class="prompt-pill"></button>
+        <div id="desktop-controls" class="controls-bar">
+          <span><span class="key-tag">WASD</span>移動</span>
+          <span><span class="key-tag">左クリック / J</span>連続斬り</span>
+          <span><span class="key-tag">右クリック / K</span>回転斬り</span>
+          <span><span class="key-tag">Space</span>回避</span>
+          <span><span class="key-tag">E</span>地形変形</span>
+          <span><span class="key-tag">Q</span>時代切替</span>
+          <span><span class="key-tag">右ドラッグ/マウス</span>視点</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Title Screen -->
+    <div id="title-screen" class="screen-overlay">
+      <div class="storybook-card">
+        <span class="storybook-kicker">3D絵本ファンタジー・アクション冒険</span>
+        <h1 class="storybook-title">時を刻む魔導紀行</h1>
+        <p class="storybook-sub">
+          魔物の考古学者パコとなり、崩れた過去と輝ける現在を行き来しよう。<br>
+          古代ルーンで地形を動かし、5つの「時の石版」を集めて失われた島々を再生せよ！
+        </p>
+        <div class="guide-grid">
+          <div class="guide-item">
+            <strong>連続斬り・回転斬り</strong>
+            左クリック / J で素早い3連撃<br>右クリック / K で周囲一掃の回転斬り
+          </div>
+          <div class="guide-item">
+            <strong>回避ローリング</strong>
+            Space / Shift で無敵回避<br>敵の強攻撃や崩れる床を抜けよう
+          </div>
+          <div class="guide-item">
+            <strong>ルーン地形変形 [E]</strong>
+            光る古代の石柱や橋を動かし<br>新たな道や高台を切り拓く
+          </div>
+          <div class="guide-item">
+            <strong>時の祭壇・時代切替 [Q]</strong>
+            「過去」と「現在」を切り替え<br>隠された石版と再生の橋を見つけよう
+          </div>
+        </div>
+        <div class="cta-row">
+          <button id="start-btn" class="cta-btn" aria-label="冒険をはじめる Start">冒険をはじめる</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Game Over Screen -->
+    <div id="gameover-screen" class="screen-overlay hidden">
+      <div class="storybook-card">
+        <span class="storybook-kicker">旅の記録</span>
+        <h2 class="storybook-title" style="font-size: 34px;">力尽きてしまった…</h2>
+        <p class="storybook-sub">時の砂がそっと巻き戻り、聖域の祭壇へと導かれた。</p>
+        <div class="cta-row">
+          <button id="retry-btn" class="cta-btn">聖域からやり直す</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Victory Screen -->
+    <div id="victory-screen" class="screen-overlay hidden">
+      <div class="storybook-card">
+        <span class="storybook-kicker">大団円 ― 失われた大地の再生</span>
+        <h2 class="storybook-title" style="font-size: 32px;">世界は光を取り戻した！</h2>
+        <p id="victory-summary" class="storybook-sub">
+          すべての「時の石版」が揃い、分かたれていた時代と島々がひとつに結ばれた！
+        </p>
+        <div class="cta-row">
+          <button id="continue-explore-btn" class="cta-btn">このまま探索を続ける</button>
+          <button id="new-journey-btn" class="cta-btn secondary">最初から遊ぶ</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="dist/bundle.js"></script>
+</body>
+</html>

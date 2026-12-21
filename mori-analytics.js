@@ -1,3 +1,12 @@
+// Follow links to the hub as full navigations so the home redirect runs.
+document.addEventListener('click',event=>{
+ const a=event.target.closest?.('a[href]');
+ if(!a||event.defaultPrevented||event.button!==0||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||a.target||a.hasAttribute('download'))return;
+ if(a.origin===location.origin&&a.pathname==='/mori-lab-games/'&&location.pathname!==a.pathname){
+  event.preventDefault();
+  location.assign(a.href);
+ }
+},true);
 /* Mori Lab: consent-based, page-only analytics. No form values or URL queries. */
 (() => {
   'use strict';
